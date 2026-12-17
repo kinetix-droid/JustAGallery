@@ -1,0 +1,99 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
+package com.justagallery.app.ui
+
+import android.net.Uri
+import android.text.format.Formatter
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.justagallery.app.data.Media
+import com.justagallery.app.data.Prefs
+import com.justagallery.app.data.gridThumbPx
+import java.text.DateFormat
+import java.util.Date
+
+/** One photo or video, as a square tile or (with [list]) a row. Used by Photos, folders and the Bin. */
+@Composable
+internal fun MediaTile(
+    m: Media, on: Boolean, selecting: Boolean, list: Boolean, onToggle: () -> Unit,
+    /** Width / height for the masonry layout; null keeps the tile square. */
+    aspect: Float? = null,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    // The pick animation exists only while selecting, so a scrolling tile carries no animation state
+    val scale = if (selecting || on) animateFloatAsState(if (on) 0.94f else 1f, flagshipSpring(), label = "pick") else null
+    val tick = rememberHapticTick()
+    val primary = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(10.dp)
+    val source = remember { MutableInteractionSource() }
+    val touch = (if (scale == null) Modifier else Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value })
+        .clip(shape)
+        .then(if (on) Modifier.border(2.dp, primary, shape) else Modifier)
+        .combinedClickable(source, LocalIndication.current, onLongClick = { tick(); onToggle() }, onClick = onClick)
+    val fit = ContentScale.Crop // always fills the tile edge to edge: no grey letterbox bars
+
+    val picture: @Composable (Modifier) -> Unit = { frame ->
+        Box(frame.then(if (list) Modifier.clip(shape) else Modifier).background(MaterialTheme.colorScheme.surfaceContainer)) {
+            if (Prefs.animateGifs && m.mimeType == "image/gif") {
+                val px = gridThumbPx(Prefs.columns)
+                val request = remember(m.uri, px) { ImageRequest.Builder(context).data(Uri.parse(m.uri)).size(px).build() }
+                AsyncImage(request, m.name, Modifier.fillMaxSize(), contentScale = fit)
+            } else ThumbImage(m, Modifier.fillMaxSize(), scale = fit)
+            if (!list && m.isVideo && m.duration > 0) Row(
+                Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(CircleShape)
+                    .background(Color(0x99000000))
+                    .padding(start = 5.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.PlayArrow, null, Modifier.size(13.dp), tint = Color.White)
+                Text(clock(m.duration), color = Color.White, style = MaterialTheme.typography.labelSmall)
+            }
+            if (on) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(22.dp)
+                .clip(CircleShape).background(primary).border(1.5.dp, Color.White, CircleShape), Alignment.Center) {
+                Icon(Icons.Default.Check, "Selected", Modifier.size(14.dp), tint = Color.White)
+            } else if (selecting) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(22.dp)
+                .border(2.dp, Color.White, CircleShape))
+        }
+    }
+
+    if (!list) picture(Modifier.aspectRatio(aspect ?: 1f).then(touch))
+    else Row(touch.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        picture(Modifier.size(64.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Text(m.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            val parts = listOfNotNull(
+                m.dateTaken.takeIf { it > 0 }?.let { DateFormat.getDateInstance().format(Date(it)) },
+                Formatter.formatShortFileSize(context, m.size),
+                m.duration.takeIf { m.isVideo && it > 0 }?.let { clock(it) })
+            Text(parts.joinToString(" • "), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** A photo's natural shape for the masonry grid, kept between a tall 0.65 and a wide 1.6 so no tile is extreme. */
+internal fun tileAspect(m: Media): Float =
+    if (m.width > 0 && m.height > 0) (m.width.toFloat() / m.height).coerceIn(0.65f, 1.6f) else 1f

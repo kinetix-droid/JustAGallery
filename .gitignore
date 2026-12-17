@@ -1,0 +1,17 @@
+.gradle/
+build/
+.idea/
+*.iml
+local.properties
+# Never publish your signing key
+keystore.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+
+*.jks
+*.keystore
+*.pepk
+keystore.properties
+hs_err_pid*.log
