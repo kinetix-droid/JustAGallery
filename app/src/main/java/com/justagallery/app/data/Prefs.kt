@@ -7,7 +7,7 @@ object Prefs {
     private lateinit var store: android.content.SharedPreferences
     val types = listOf("Images", "Videos", "GIFs", "RAW", "Screenshots")
 
-    var columns by mutableIntStateOf(0) // 0 = automatic
+    var columns by mutableIntStateOf(2) // 0 = automatic
         private set
     var listView by mutableStateOf(false)
         private set
@@ -31,6 +31,9 @@ object Prefs {
     var theme by mutableStateOf("system") // system, light or dark
         private set
     var oled by mutableStateOf(false)
+        private set
+    /** "frost" (HyperOS 4 Frost, default) or "liquid". */
+    var glassStyle by mutableStateOf("frost")
         private set
     var chips by mutableStateOf(true)
         private set
@@ -57,7 +60,7 @@ object Prefs {
 
     fun init(context: Context) {
         store = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-        columns = store.getInt("columns", 0)
+        columns = store.getInt("columns", 2)
         listView = store.getBoolean("list", false)
         seconds = store.getInt("seconds", 5)
         hiddenTypes = store.getStringSet("types", emptySet())!!.toSet()
@@ -66,6 +69,7 @@ object Prefs {
         dynamic = store.getBoolean("dynamic", false)
         theme = store.getString("theme", "system") ?: "system"
         oled = store.getBoolean("oled", false)
+        glassStyle = store.getString("glassStyle", "frost") ?: "frost"
         chips = store.getBoolean("chips", true)
         pinned = store.getStringSet("pinned", emptySet())!!.toSet()
         showVaultCard = store.getBoolean("showVaultCard", true)
@@ -97,6 +101,7 @@ object Prefs {
         store.edit().putStringSet("types", hiddenTypes).apply()
     }
     fun chooseChips(v: Boolean) { chips = v; store.edit().putBoolean("chips", v).apply() }
+    fun chooseGlassStyle(v: String) { glassStyle = v; store.edit().putString("glassStyle", v).apply() }
     fun chooseOled(v: Boolean) { oled = v; store.edit().putBoolean("oled", v).apply() }
     fun togglePin(id: String) {
         pinned = if (id in pinned) pinned - id else pinned + id

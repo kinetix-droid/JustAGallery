@@ -1,5 +1,6 @@
 package com.justagallery.app.ui
 
+import com.justagallery.app.data.Prefs
 import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -47,12 +48,23 @@ import androidx.compose.ui.unit.dp
 
 private val PorcelainRim = Color(0xFFD8DDE8)
 
-/** Frosted acrylic: a near-opaque fill, a faint top sheen, a 1 dp hairline and a soft 8 dp shadow. No live blur. */
-private fun Modifier.acrylic(shape: Shape, dark: Boolean): Modifier = shadow(8.dp, shape, clip = false)
-    .clip(shape)
-    .background(if (dark) Color(0xEB14171F) else Color(0xF0FFFFFF))
-    .background(Brush.verticalGradient(0f to Color.White.copy(alpha = if (dark) 0.07f else 0.6f), 0.3f to Color.Transparent))
-    .border(1.dp, if (dark) Color.White.copy(alpha = 0.12f) else PorcelainRim, shape)
+/**
+ * Two looks. Frost (default): a crisp, near-solid surface with a hairline and a soft shadow. Liquid: translucent
+ * luminous glass with a bright top rim and a faint inner ring.
+ */
+private fun Modifier.acrylic(shape: Shape, dark: Boolean): Modifier = if (Prefs.glassStyle == "liquid") {
+    clip(shape)
+        .background(if (dark) Color(0xC714171F) else Color(0xD1FFFFFF))
+        .background(Brush.verticalGradient(0f to Color.White.copy(alpha = if (dark) 0.14f else 0.5f), 0.4f to Color.Transparent))
+        .border(2.5.dp, Color.White.copy(alpha = if (dark) 0.05f else 0.3f), shape)
+        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) 0.6f else 0.9f),
+            if (dark) Color.White.copy(alpha = 0.08f) else PorcelainRim)), shape)
+} else {
+    shadow(8.dp, shape, clip = false).clip(shape)
+        .background(if (dark) Color(0xF0161922) else Color(0xF5FFFFFF))
+        .background(Brush.verticalGradient(0f to Color.White.copy(alpha = if (dark) 0.05f else 0.4f), 0.25f to Color.Transparent))
+        .border(1.dp, if (dark) Color.White.copy(alpha = 0.12f) else PorcelainRim, shape)
+}
 
 /** A floating surface in the theme's glass; [forceDark] for controls drawn over photos and video. */
 @Composable

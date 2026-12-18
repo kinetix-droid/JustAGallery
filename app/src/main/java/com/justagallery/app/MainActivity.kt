@@ -1,5 +1,11 @@
 package com.justagallery.app
 
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import android.net.Uri
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
@@ -11,6 +17,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.justagallery.app.data.Prefs
+import com.justagallery.app.ui.ExternalViewer
 import com.justagallery.app.ui.GalleryScreen
 import com.justagallery.app.ui.LayerHost
 import com.justagallery.app.ui.theme.JustAGalleryTheme
@@ -19,12 +26,29 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
+    /** A photo or video another app asked us to open, and its type if the sender gave one. */
+    private var external by mutableStateOf<Uri?>(null)
+    private var externalType: String? = null
+
+    private fun readIntent(i: Intent?) {
+        val uri = if (i?.action == Intent.ACTION_VIEW) i.data else null
+        if (uri != null) { externalType = i?.type; external = uri }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Started only to show one file: no library, no permission prompt, and Back returns to the other app
+        val viewOnly = intent?.action == Intent.ACTION_VIEW && intent.data != null
         val repo = (application as GalleryApp).repository
         // The saved list is read from Room in a few milliseconds, so the splash only waits for that, not for a scan
         val started = android.os.SystemClock.uptimeMillis()
         installSplashScreen().setKeepOnScreenCondition {
-            !repo.loaded.value && android.os.SystemClock.uptimeMillis() - started < 1000 // never trap the user on the splash
+            !viewOnly && !repo.loaded.value && android.os.SystemClock.uptimeMillis() - started < 1000 // never trap the user on the splash
         }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -36,6 +60,7 @@ class MainActivity : FragmentActivity() {
             darkNow -> 0xFF0A0C10.toInt()
             else -> 0xFFF2F4F8.toInt()
         }))
+        readIntent(intent)
         val model = ViewModelProvider(this)[GalleryViewModel::class.java]
         lifecycleScope.launch {
             repo.changes().conflate().collect { delay(500); repo.sync() }
@@ -47,7 +72,12 @@ class MainActivity : FragmentActivity() {
                 else -> isSystemInDarkTheme()
             }
             JustAGalleryTheme(darkTheme = dark, dynamicColor = Prefs.dynamic, oled = Prefs.oled) {
-                LayerHost { GalleryScreen(repo, model) }
+                LayerHost {
+                    if (!viewOnly) GalleryScreen(repo, model)
+                    external?.let { shown ->
+                        key(shown) { ExternalViewer(shown, externalType) { external = null; if (viewOnly) finish() } }
+                    }
+                }
             }
         }
     }

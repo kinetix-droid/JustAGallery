@@ -219,6 +219,10 @@ fun SettingsScreen(onClose: () -> Unit, onOpenVault: () -> Unit, onOpenBin: () -
                     ToggleRow(null, "Material You colors", Prefs.dynamic && modern, modern,
                         if (modern) "Match your wallpaper" else "Needs Android 12 or newer") { Prefs.chooseDynamic(it) }
                     ToggleRow(null, "Pure black in dark mode", Prefs.oled, note = "True black on OLED screens") { Prefs.chooseOled(it) }
+                    val styles = listOf("frost", "liquid")
+                    Segmented("Glass style", listOf("HyperOS 4 Frost", "Liquid Glass"), styles.indexOf(Prefs.glassStyle)) {
+                        Prefs.chooseGlassStyle(styles[it])
+                    }
                 }
                 Group(Icons.Default.GridView, "Grid & Thumbnails", "How your library is laid out") {
                     val columns = listOf(0, 2, 3, 4, 5, 6)
@@ -288,7 +292,7 @@ private fun AboutCard() {
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("About & Storage", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).border(0.8.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(16.dp))) {
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).border(0.8.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))) {
                 Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.fillMaxSize())
                 Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize())
             }

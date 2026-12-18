@@ -267,16 +267,22 @@ fun itemCount(n: Int) = if (n == 1) "1 item" else "$n items"
 fun ThumbImage(media: Media, modifier: Modifier = Modifier, px: Int = gridThumbPx(com.justagallery.app.data.Prefs.columns),
     scale: ContentScale = ContentScale.Crop) {
     val context = LocalContext.current
+    val cached = remember(media.uri, media.size, media.dateTaken, px) {
+        context.imageLoader.memoryCache?.get(MemoryCache.Key(thumbKey(media, px)))?.bitmap
+    }
     val request = remember(media.uri, media.size, media.dateTaken, px) {
-        val cached = context.imageLoader.memoryCache?.get(MemoryCache.Key(thumbKey(media, px))) != null
-        thumbRequest(context, media, px).newBuilder().crossfade(if (cached) 0 else 100).build()
+        thumbRequest(context, media, px).newBuilder().crossfade(if (cached != null) 0 else 100).build()
     }
     val fallback = MaterialTheme.colorScheme.surfaceContainerHigh
-    val placeholder: Painter = remember(media.uri, media.size, media.dateTaken, px, fallback) {
-        context.imageLoader.memoryCache?.get(MemoryCache.Key(thumbKey(media, px)))?.bitmap
-            ?.let { BitmapPainter(it.asImageBitmap()) } ?: ColorPainter(fallback)
+    val placeholder: Painter = remember(cached, fallback) {
+        cached?.let { BitmapPainter(it.asImageBitmap()) } ?: ColorPainter(fallback)
     }
-    AsyncImage(request, media.name, modifier, placeholder = placeholder, contentScale = scale)
+    // During a fast fling only tiles already in memory are drawn; the rest stay plain until the grid slows down
+    val fast = LocalScrollPace.current
+    val decoding = remember(media.uri, media.size, media.dateTaken, px) { booleanArrayOf(false) }
+    if (!decoding[0] && (cached != null || !fast.value)) decoding[0] = true
+    if (decoding[0]) AsyncImage(request, media.name, modifier, placeholder = placeholder, contentScale = scale)
+    else androidx.compose.foundation.Image(placeholder, null, modifier, contentScale = scale)
 }
 
 fun thumbRequest(context: Context, media: Media, px: Int = gridThumbPx(com.justagallery.app.data.Prefs.columns)): ImageRequest =

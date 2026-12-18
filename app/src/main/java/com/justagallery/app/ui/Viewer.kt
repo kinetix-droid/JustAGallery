@@ -4,6 +4,8 @@
 
 package com.justagallery.app.ui
 
+import android.os.SystemClock
+import androidx.media3.exoplayer.SeekParameters
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.platform.LocalView
 import android.os.Build
@@ -177,9 +179,16 @@ fun Viewer(
             val m = items[page]
             when {
                 // The player is released while trimming, so two decoders never compete on low-end chips
-                m.isVideo -> if (page == pager.settledPage && trimming == null) Video(m, !pager.isScrollInProgress && !info && slides.isEmpty() && editing == null,
-                    levels, guest, { more = false }) { bars = it }
+                m.isVideo -> {
+                    // The player is built only once this page has settled and the pager is still. While flicking
+                    // through videos only the cached cover is drawn, so no decoder starts and nothing stalls.
+                    val armed = remember(m.uri) { booleanArrayOf(false) }
+                    if (page != pager.settledPage) armed[0] = false
+                    else if (!armed[0] && !pager.isScrollInProgress) armed[0] = true
+                    if (armed[0] && trimming == null) Video(m, !pager.isScrollInProgress && !info && slides.isEmpty() && editing == null,
+                        levels, guest, { more = false }) { bars = it }
                     else AsyncImage(remember(m.uri) { coverRequest(context, m) }, null, Modifier.fillMaxSize())
+                }
                 m.mimeType == "image/gif" || m.mimeType == "image/webp" ->
                     AsyncImage(Uri.parse(m.uri), m.name, Modifier.fillMaxSize().clickable { if (!guest) bars = !bars })
                 else -> Box(Modifier.fillMaxSize()) {
@@ -322,6 +331,7 @@ private fun Video(
     var failed by remember(media.uri) { mutableStateOf(false) }
     var speed by remember(media.uri) { mutableFloatStateOf(1f) }
     var speedMenu by remember { mutableStateOf(false) }
+    val lastSeek = remember { longArrayOf(0L) }
     val chosenSpeed by rememberUpdatedState(speed) // where hold-for-2x returns to
     val player = remember(media.uri, software) { buildPlayer(context, media.uri, software) }
     LaunchedEffect(player, speed) { player.setPlaybackSpeed(speed) }
@@ -414,8 +424,16 @@ private fun Video(
                         }
                         Text(clock(position), color = Color.White, style = MaterialTheme.typography.labelMedium)
                         Slider(scrubbing ?: if (duration > 0) position.toFloat() / duration else 0f,
-                            { scrubbing = it; touches++ }, Modifier.weight(1f).padding(horizontal = 6.dp),
-                            onValueChangeFinished = { scrubbing?.let { player.seekTo((it * duration).toLong()) }; scrubbing = null })
+                            {
+                                if (scrubbing == null) player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                                scrubbing = it; touches++
+                                val now = SystemClock.uptimeMillis()
+                                if (now - lastSeek[0] >= 60L) { lastSeek[0] = now; player.seekTo((it * duration).toLong()) }
+                            }, Modifier.weight(1f).padding(horizontal = 6.dp),
+                            onValueChangeFinished = {
+                                player.setSeekParameters(SeekParameters.EXACT)
+                                scrubbing?.let { player.seekTo((it * duration).toLong()) }; scrubbing = null
+                            })
                         Text(clock(duration), color = Color.White, style = MaterialTheme.typography.labelMedium)
                         // The menu is anchored to this pill and opens upward, clear of the control bar
                         Box {
@@ -438,6 +456,32 @@ private fun Video(
         if (failed) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("This device can't play this video", color = Color.White)
             TextButton({ openWith(context, media, Intent.ACTION_VIEW) }) { Text("Open with…") }
+        }
+    }
+}
+
+/**
+ * Shows a photo or video handed over by another app. It touches nothing in the library, so any address is safe,
+ * including FileProvider ones that are not in MediaStore.
+ */
+@Composable
+fun ExternalViewer(uri: Uri, typeHint: String?, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val motion = rememberPageMotion()
+    val close = { motion.close(onClose) }
+    val type = remember(uri) { context.contentResolver.getType(uri) ?: typeHint.orEmpty() }
+    val media = remember(uri) {
+        Media(uri.toString(), 0L, uri.path.orEmpty(), uri.lastPathSegment.orEmpty(), type, type.startsWith("video"),
+            0L, 0L, 0L, 0L, "")
+    }
+    val levels = rememberLevels()
+    FullScreen(close, motion = motion) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            if (media.isVideo) Video(media, true, levels, false, {}, {})
+            else ZoomableAsyncImage(uri, media.name, Modifier.fillMaxSize())
+            IconButton(close, Modifier.statusBarsPadding().padding(4.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
+            }
         }
     }
 }

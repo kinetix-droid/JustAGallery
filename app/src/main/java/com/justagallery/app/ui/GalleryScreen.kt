@@ -2,6 +2,8 @@
 
 package com.justagallery.app.ui
 
+import kotlinx.coroutines.flow.combine
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.justagallery.app.data.relativeDir
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -127,6 +129,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
         else -> model.staggeredFolderState(folder ?: "")
     }
     val tick = rememberHapticTick()
+    val pace = rememberScrollPace()
     // A new search starts at the top
     LaunchedEffect(query != null) {
         if (query != null) {
@@ -286,7 +289,8 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                     val v = gridState.layoutInfo.visibleItemsInfo
                     Triple(v.firstOrNull()?.key as? String, v.lastOrNull()?.key as? String, v.maxOfOrNull { it.column + 1 } ?: 3)
                 }
-            }.collect { (firstKey, lastKey, columns) ->
+            }.combine(snapshotFlow { pace.fast.value }) { window, paused -> if (paused) Triple(null, null, 0) else window }
+                .collect { (firstKey, lastKey, columns) ->
                 if (lastKey == null) return@collect
                 val last = shown.indexOfFirst { it.uri == lastKey }
                 val first = if (firstKey == null) -1 else shown.indexOfFirst { it.uri == firstKey }
@@ -557,7 +561,8 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
         // Photos, Albums and Search stay mounted; switching only moves their layers. Folders open on top.
         val inFolder = page.id.folder != null
         if (!inFolder) slots[page.id.order] = page
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        CompositionLocalProvider(LocalScrollPace provides pace.fast) {
+        Box(Modifier.fillMaxSize().padding(padding).nestedScroll(pace.connection)) {
             slots.forEachIndexed { i, slot ->
                 key(i) {
                     val active = !inFolder && page.id.order == i
@@ -580,6 +585,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                         (fadeOut(silk()) + scaleOut(silk(), targetScale = 0.96f))
                 }
             ) { if (it != null) pageContent(it) else Box(Modifier.fillMaxSize()) }
+        }
         }
     }
     AnimatedVisibility(!selecting && folder == null,
