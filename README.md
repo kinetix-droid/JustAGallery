@@ -1,10 +1,8 @@
 # JustAGallery
 
-
 | Photos Grid | Private Vault | Pro Photo Editor | Video Trimmer |
 | :---: | :---: | :---: | :---: |
-| ![Photos Grid](screenshots/photos.png) | ![Private Vault](screenshots/vault.png) | ![Pro Photo Editor](screenshots/editor.png) | ![Video Trimmer](screenshots/trimmer.png) |
-
+| ![Photos Grid](photos.png) | ![Private Vault](vault.png) | ![Pro Photo Editor](editor.png) | ![Video Trimmer](trimmer.png) |
 
 An offline photo and video gallery for Android 7.0 and newer. Developed by [Kinetix Droid](https://github.com/kinetix-droid).
 
