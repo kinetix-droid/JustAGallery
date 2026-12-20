@@ -3,6 +3,7 @@
 package com.justagallery.app.ui
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.text.format.Formatter
 import android.widget.Toast
@@ -21,12 +22,60 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.justagallery.app.data.Media
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 private const val LARGE = 50_000_000L
+/** Laplacian variance below this, measured on a copy 512 px wide, looks blurry to the eye. */
+private const val BLURRY = 80f
+
+/**
+ * Sharpness score: the variance of the Laplacian of a small grey copy. Sharp photos have strong edges and score high;
+ * blurry ones are smooth and score low. Null when the picture cannot be read.
+ */
+internal fun sharpness(context: Context, uri: String): Float? {
+    return try {
+        val u = Uri.parse(uri)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 512) sample *= 2
+        val bitmap = context.contentResolver.openInputStream(u)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: return null
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 8 || h < 8) { bitmap.recycle(); return null }
+        val px = IntArray(w * h)
+        bitmap.getPixels(px, 0, w, 0, 0, w, h)
+        bitmap.recycle()
+        val gray = FloatArray(w * h) {
+            val c = px[it]
+            0.299f * (c shr 16 and 255) + 0.587f * (c shr 8 and 255) + 0.114f * (c and 255)
+        }
+        var sum = 0.0
+        var sumSquares = 0.0
+        var n = 0
+        for (y in 1 until h - 1) {
+            for (x in 1 until w - 1) {
+                val i = y * w + x
+                val laplacian = gray[i - 1] + gray[i + 1] + gray[i - w] + gray[i + w] - 4f * gray[i]
+                sum += laplacian
+                sumSquares += laplacian * laplacian
+                n++
+            }
+        }
+        val mean = sum / n
+        (sumSquares / n - mean * mean).toFloat()
+    } catch (e: Throwable) {
+        null
+    }
+}
 
 private fun sha256(context: Context, uri: String): String? = runCatching {
     val digest = MessageDigest.getInstance("SHA-256")
@@ -68,17 +117,46 @@ fun CleanupScreen(items: List<Media>, bin: Bin, onClose: () -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
     var extra by remember { mutableStateOf(emptySet<String>()) }
     var videos by remember { mutableStateOf(emptySet<String>()) }
+    var blurPicked by remember { mutableStateOf(emptySet<String>()) }
+    // Blurry photos are scored only once their tab is opened, a few at a time, and the scores are kept
+    val scores = remember { ConcurrentHashMap<String, Float>() }
+    var scanned by remember { mutableIntStateOf(0) }
+    var toScan by remember { mutableIntStateOf(0) }
+    val blurry by produceState<List<Pair<Media, Float>>?>(null, tab == 2, items) {
+        if (tab != 2) return@produceState
+        val candidates = items.filter {
+            !it.isVideo && (it.mimeType == "image/jpeg" || it.mimeType == "image/heic" || it.mimeType == "image/heif") &&
+                !it.bucketName.contains("screenshot", true)
+        }
+        toScan = candidates.size
+        scanned = 0
+        val found = ArrayList<Pair<Media, Float>>()
+        for (chunk in candidates.chunked(24)) {
+            ensureActive()
+            val results = chunk.map { m ->
+                async(Dispatchers.Default) { scores[m.uri] ?: sharpness(context, m.uri)?.also { scores[m.uri] = it } }
+            }.awaitAll()
+            chunk.forEachIndexed { i, m -> val s = results[i]; if (s != null && s < BLURRY) found.add(m to s) }
+            scanned += chunk.size
+            value = found.sortedBy { it.second }
+        }
+        value = found.sortedBy { it.second }
+    }
     // The oldest copy of each set is kept by default
     LaunchedEffect(groups) { extra = groups.orEmpty().flatMap { it.drop(1) }.map { it.uri }.toSet() }
-    val chosen = if (tab == 0) groups.orEmpty().flatten().filter { it.uri in extra } else large.filter { it.uri in videos }
+    val chosen = when (tab) {
+        0 -> groups.orEmpty().flatten().filter { it.uri in extra }
+        1 -> large.filter { it.uri in videos }
+        else -> blurry.orEmpty().map { it.first }.filter { it.uri in blurPicked }
+    }
 
     @Composable
-    fun Line(m: Media, on: Boolean, toggle: () -> Unit) {
+    fun Line(m: Media, on: Boolean, detail: String? = null, toggle: () -> Unit) {
         Row(Modifier.fillMaxWidth().clickable(onClick = toggle).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             ThumbImage(m, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(m.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${m.bucketName} • ${size(m.size)}", style = MaterialTheme.typography.bodySmall,
+                Text("${m.bucketName} • ${size(m.size)}" + (detail?.let { " • $it" } ?: ""), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Checkbox(on, { toggle() })
@@ -112,8 +190,8 @@ fun CleanupScreen(items: List<Media>, bin: Bin, onClose: () -> Unit) {
             Box(Modifier.fillMaxSize().padding(padding), Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 16.dp)) {
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                        listOf("Duplicates", "Large files").forEachIndexed { i, label ->
-                            SegmentedButton(tab == i, { tab = i }, SegmentedButtonDefaults.itemShape(i, 2),
+                        listOf("Duplicates", "Large files", "Blurry").forEachIndexed { i, label ->
+                            SegmentedButton(tab == i, { tab = i }, SegmentedButtonDefaults.itemShape(i, 3),
                                 modifier = Modifier.heightIn(min = 48.dp)) { Text(label, maxLines = 1, softWrap = false) }
                         }
                     }
@@ -137,10 +215,23 @@ fun CleanupScreen(items: List<Media>, bin: Bin, onClose: () -> Unit) {
                                     }
                                 }
                             }
-                        } else {
+                        } else if (tab == 1) {
                             if (large.isEmpty()) item { Text("No large files. Nothing over 50 MB.", Modifier.padding(vertical = 24.dp)) }
                             items(large, key = { it.uri }, contentType = { it.isVideo }) { m ->
                                 Line(m, m.uri in videos) { videos = if (m.uri in videos) videos - m.uri else videos + m.uri }
+                            }
+                        } else {
+                            val list = blurry
+                            item {
+                                val scanning = list == null || scanned < toScan
+                                Text(if (scanning) "Checking sharpness: $scanned of $toScan photos…"
+                                    else if (list.isNullOrEmpty()) "No blurry photos found." else "${itemCount(list.size)} look blurry. Nothing is ticked for you.",
+                                    Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
+                            }
+                            items(list.orEmpty(), key = { it.first.uri }, contentType = { "blur" }) { (m, score) ->
+                                Line(m, m.uri in blurPicked, "Sharpness ${score.toInt()}" + if (score < 25f) " (very blurry)" else "") {
+                                    blurPicked = if (m.uri in blurPicked) blurPicked - m.uri else blurPicked + m.uri
+                                }
                             }
                         }
                     }

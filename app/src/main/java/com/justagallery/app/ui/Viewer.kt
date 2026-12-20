@@ -5,6 +5,7 @@
 package com.justagallery.app.ui
 
 import android.os.SystemClock
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.media3.exoplayer.SeekParameters
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.platform.LocalView
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.viewinterop.AndroidView
+import com.justagallery.app.data.Prefs
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -89,6 +91,8 @@ fun Viewer(
     var guest by remember { mutableStateOf(false) }
     var resizing by remember { mutableStateOf<Media?>(null) }
     val levels = rememberLevels()
+    val savePdf = rememberPdfExporter()
+    val printPhotos = rememberPrinter()
     val tick = rememberHapticTick()
     val current = items[pager.currentPage.coerceIn(items.indices)]
 
@@ -191,7 +195,9 @@ fun Viewer(
                 }
                 m.mimeType == "image/gif" || m.mimeType == "image/webp" ->
                     AsyncImage(Uri.parse(m.uri), m.name, Modifier.fillMaxSize().clickable { if (!guest) bars = !bars })
-                else -> Box(Modifier.fillMaxSize()) {
+                else -> {
+                val live = rememberMotion(m, page == pager.settledPage)
+                Box(Modifier.fillMaxSize().motionHold(live.clip != null && !guest) { live.holding = it }) {
                     // Screen-sized decode right away; the full photo is added once this page has settled
                     val quick = remember(m.uri) {
                         ImageRequest.Builder(context).data(Uri.parse(m.uri)).size(1280).crossfade(true).build()
@@ -199,16 +205,25 @@ fun Viewer(
                     AsyncImage(quick, null, Modifier.fillMaxSize())
                     if (page == pager.settledPage) ZoomableAsyncImage(Uri.parse(m.uri), m.name,
                         Modifier.fillMaxSize(), onClick = { if (!guest) bars = !bars })
+                    MotionPlayback(live, Modifier.fillMaxSize())
+                    if (live.clip != null && page == pager.settledPage && !live.holding && barsShown && !guest)
+                        Text("Motion photo • hold to play", Modifier.align(Alignment.BottomCenter).navBarSafe().padding(bottom = 132.dp)
+                            .clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 12.dp, vertical = 5.dp)
+                            .graphicsLayer { alpha = barsAlpha.value.coerceIn(0f, 1f) },
+                            color = Color.White, style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 }
             }
+        
         }
         }
         LevelLabel(levels, Modifier.align(Alignment.Center))
         if (barsShown) {
-            Box(Modifier.fillMaxWidth()
+            Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)
                 .graphicsLayer { val a = barsAlpha.value.coerceIn(0f, 1f); alpha = a; translationY = -(1f - a) * 14.dp.toPx() }
-                .background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent)))
-                .statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp), Alignment.Center) {
+                .background(Brush.verticalGradient(listOf(Color(0x8C000000), Color.Transparent)))
+                .statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp), Alignment.TopCenter) {
               LiquidGlassSurface(Modifier.widthIn(max = 560.dp).fillMaxWidth(), CircleShape, forceDark = true) {
                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Action(Icons.AutoMirrored.Filled.ArrowBack, "Back", Color.White) { close() }
@@ -219,7 +234,7 @@ fun Viewer(
                 }, Modifier.weight(1f), color = Color.White, maxLines = 1, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
                 Box {
                     Action(Icons.Default.MoreVert, "More", Color.White) { more = true }
-                    DropdownMenu(more, { more = false }) {
+                    AppDropdownMenu(more, { more = false }) {
                         DropdownMenuItem({ Text("Move to Vault") }, { more = false; vault(listOf(current)) })
                         DropdownMenuItem({ Text("Info") }, { more = false; info = true })
                         if (!current.isVideo && current.mimeType != "image/gif")
@@ -229,6 +244,10 @@ fun Viewer(
                             more = false
                             slides = items.drop(pager.currentPage).filter { !it.isVideo }
                         })
+                        if (!current.isVideo) {
+                            DropdownMenuItem({ Text("Save as PDF") }, { more = false; savePdf(listOf(current)) })
+                            DropdownMenuItem({ Text("Print") }, { more = false; printPhotos(listOf(current)) })
+                        }
                         if (!current.isVideo) DropdownMenuItem({ Text("Set as wallpaper") },
                             { more = false; openWith(context, current, Intent.ACTION_ATTACH_DATA) })
                         DropdownMenuItem({ Text("Open with…") }, { more = false; openWith(context, current, Intent.ACTION_VIEW) })
@@ -246,10 +265,14 @@ fun Viewer(
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.LocationOn, null, Modifier.size(16.dp), tint = Color.White)
                         Text("Location saved in photo", Modifier.padding(start = 6.dp), color = Color.White,
-                            style = MaterialTheme.typography.labelMedium)
+                            style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
+            // Bottom scrim: black at 0.55 fading to clear over 96 dp, so the dock's icons read over any photo
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(96.dp + bottomBarInset())
+                .graphicsLayer { alpha = barsAlpha.value.coerceIn(0f, 1f) }
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x8C000000)))))
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .graphicsLayer { val a = barsAlpha.value.coerceIn(0f, 1f); alpha = a; translationY = (1f - a) * 18.dp.toPx() }
                 .navBarSafe().padding(horizontal = 16.dp, vertical = 12.dp), Alignment.Center) {
@@ -273,7 +296,10 @@ fun Viewer(
                 }
             }
         }
-        if (guest) GuestLock { guest = false; bars = true }
+        if (guest) {
+            SecureWhile() // Guest Mode: nothing of the photo may leak into the recent-apps thumbnail
+            GuestLock { guest = false; bars = true }
+        }
     }
     if (info) DetailsSheet(current) { info = false }
     resizing?.let { ResizeDialog(it) { resizing = null } }
@@ -442,7 +468,7 @@ private fun Video(
                                 Alignment.Center) {
                                 Text(speedLabel(speed), color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                             }
-                            DropdownMenu(speedMenu, { speedMenu = false }, offset = DpOffset(0.dp, (-8).dp)) {
+                            AppDropdownMenu(speedMenu, { speedMenu = false }, offset = DpOffset(0.dp, (-8).dp)) {
                                 listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { option ->
                                     DropdownMenuItem({ Text(speedLabel(option)) }, { speed = option; speedMenu = false; touches++ },
                                         trailingIcon = { if (option == speed) Icon(Icons.Default.Check, "Selected") })
@@ -455,7 +481,7 @@ private fun Video(
         }
         if (failed) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("This device can't play this video", color = Color.White)
-            TextButton({ openWith(context, media, Intent.ACTION_VIEW) }) { Text("Open with…") }
+            TextButton({ openWith(context, media, Intent.ACTION_VIEW) }) { Text("Open with…", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }

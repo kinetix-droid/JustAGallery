@@ -3,7 +3,21 @@
 
 package com.justagallery.app.ui
 
+import android.Manifest
+import androidx.compose.ui.text.style.TextOverflow
+import android.content.pm.PackageManager
 import android.view.WindowManager
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import com.justagallery.app.data.IntruderCamera
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
@@ -58,8 +72,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -89,7 +105,7 @@ private fun CountdownWarning(label: String, onConfirm: () -> Unit, onDismiss: ()
     LaunchedEffect(Unit) { while (left > 0) { delay(1000); left-- } }
     GlassDialog(onDismissRequest = onDismiss, title = { Text("Warning") }, text = { Text(WARNING) },
         confirmButton = { TextButton(onConfirm, enabled = left == 0) { Text(if (left > 0) "$label (${left}s)" else label) } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } })
+        dismissButton = { TextButton(onDismiss) { Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis) } })
 }
 
 @Composable
@@ -117,8 +133,8 @@ internal fun PinPad(
     }
     LiquidGlassSurface(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
         RoundedCornerShape(24.dp)) {
-    Column(Modifier.fillMaxWidth().padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxWidth().padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(64.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
             .border(0.8.dp, Color.White.copy(alpha = 0.14f), CircleShape), Alignment.Center) {
             Icon(Icons.Default.Shield, null, Modifier.size(34.dp), tint = MaterialTheme.colorScheme.primary)
@@ -169,11 +185,12 @@ private fun PinSetup(onCreated: (Int) -> Unit, onCancel: () -> Unit, warn: Boole
             withContext(Dispatchers.IO) { Vault.setPin(context, pin) }
             onCreated(pin.length)
         } else { error = "The PINs did not match"; step = 1 }
-    }) { TextButton(onCancel) { Text("Cancel") } }
+    }) { TextButton(onCancel) { Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis) } }
 }
 
 @Composable
 fun VaultScreen(onClose: () -> Unit) {
+    SecureWhile() // PIN pad, hidden photos and backups never reach screenshots or the recent-apps thumbnail
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var setUp by remember { mutableStateOf<Boolean?>(null) }
@@ -182,6 +199,7 @@ fun VaultScreen(onClose: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var resetting by remember { mutableStateOf(false) }
     var changing by remember { mutableStateOf(false) }
+    var decoy by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val length = withContext(Dispatchers.IO) { if (Vault.isSetUp(context)) Vault.pinLength(context) else -1 }
         pinLength = length.coerceAtLeast(0)
@@ -191,18 +209,14 @@ fun VaultScreen(onClose: () -> Unit) {
     // Home, Recents or screen off locks the Vault at once. The one exception is our own backup file picker.
     var picking by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        if (!picking) {
+        if (!picking && Prefs.vaultLockOnMinimize) {
             unlocked = false
+            decoy = false
             changing = false
             Vault.clearTemp(context)
         }
     }
-    // Keeps Vault pictures out of the Recents preview, screenshots and screen recordings
-    DisposableEffect(Unit) {
-        val window = context.findActivity()?.window
-        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
-    }
+    // FLAG_SECURE (no Recents preview, screenshots or screen recordings) is handled by SecureWhile() above and MainActivity
 
     val activity = context.findActivity() as? FragmentActivity
     // Off by default: Android can only offer the fingerprints enrolled for the lock screen
@@ -210,7 +224,7 @@ fun VaultScreen(onClose: () -> Unit) {
     fun askFingerprint() {
         val host = activity ?: return
         BiometricPrompt(host, ContextCompat.getMainExecutor(context), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { unlocked = true }
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { decoy = false; unlocked = true }
         }).authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Unlock Private Vault")
             .setNegativeButtonText("Use PIN").setAllowedAuthenticators(BIOMETRIC).build())
     }
@@ -220,6 +234,7 @@ fun VaultScreen(onClose: () -> Unit) {
     val motion = rememberPageMotion()
     val close = { motion.close(onClose) }
     FullScreen(close, motion = motion) {
+        ObsidianTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             when {
                 setUp == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
@@ -247,18 +262,32 @@ fun VaultScreen(onClose: () -> Unit) {
                             scope.launch {
                                 val result = withContext(Dispatchers.IO) { Vault.checkPin(context, pin) }
                                 when {
-                                    result == 0 -> { error = null; unlocked = true }
+                                    result == 0 -> { error = null; decoy = false; unlocked = true }
+                                    result == -2 -> { error = null; decoy = true; unlocked = true }
+                                    result == -3 -> { error = "Too many wrong PINs. The Vault was erased."; setUp = false; pinLength = 0 }
                                     result > 0 -> error = "Too many attempts. Try again in ${result}s"
-                                    else -> error = "Wrong PIN"
+                                    else -> {
+                                        error = "Wrong PIN"
+                                        // Optional Intruder Selfie: silent, front camera, kept encrypted inside the Vault
+                                        val after = Prefs.vaultIntruder
+                                        if (after > 0 && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                            val tries = withContext(Dispatchers.IO) { Vault.security(context).fails }
+                                            if (tries >= after) {
+                                                val jpeg = IntruderCamera.capture(context)
+                                                if (jpeg != null && withContext(Dispatchers.IO) { Vault.items(context).count { it.name.startsWith("Intruder_") } } < 10)
+                                                    Vault.addIntruder(context, jpeg, System.currentTimeMillis())
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }) {
                             if (fingerprint) FilledTonalButton({ askFingerprint() }) {
                                 Icon(Icons.Default.Fingerprint, null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Use fingerprint")
+                                Text("Use face or fingerprint")
                             }
-                            TextButton({ resetting = true }) { Text("Forgot PIN? Reset Vault") }
+                            TextButton({ resetting = true }) { Text("Forgot PIN? Reset Vault", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
                     }
                     }
@@ -268,8 +297,10 @@ fun VaultScreen(onClose: () -> Unit) {
                     PinSetup({ pinLength = it; changing = false; Pill.show("PIN changed") }, { changing = false },
                         warn = false)
                 }
-                else -> VaultContent(onLock = { unlocked = false }, onClose = close, onChangePin = { changing = true }, onPicking = { picking = it })
+                else -> VaultContent(decoy = decoy, onLock = { unlocked = false; decoy = false }, onClose = close, onChangePin = { changing = true }, onPicking = { picking = it })
             }
+        }
+    
         }
     }
     if (resetting) CountdownWarning("I Understand", {
@@ -281,9 +312,18 @@ fun VaultScreen(onClose: () -> Unit) {
 }
 
 @Composable
-private fun VaultContent(onChangePin: () -> Unit, onLock: () -> Unit, onClose: () -> Unit, onPicking: (Boolean) -> Unit) {
+private fun VaultContent(decoy: Boolean, onChangePin: () -> Unit, onLock: () -> Unit, onClose: () -> Unit, onPicking: (Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    PanicLocks(Prefs.vaultFlipLock, Prefs.vaultShakeLock, onLock)
+    var settings by remember { mutableStateOf(false) }
+    var decoySetup by remember { mutableStateOf(false) }
+    var secVersion by remember { mutableIntStateOf(0) }
+    var realPinLength by remember { mutableIntStateOf(0) }
+    val sec by produceState(Vault.Security(false, false, 0L, 0, 0), secVersion, decoy) {
+        value = if (decoy) Vault.Security(false, false, 0L, 0, 0) else withContext(Dispatchers.IO) { Vault.security(context) }
+    }
+    LaunchedEffect(Unit) { realPinLength = withContext(Dispatchers.IO) { runCatching { Vault.pinLength(context) }.getOrDefault(0) } }
     var items by remember { mutableStateOf<List<VaultItem>?>(null) }
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var viewing by remember { mutableStateOf<Int?>(null) }
@@ -297,7 +337,7 @@ private fun VaultContent(onChangePin: () -> Unit, onLock: () -> Unit, onClose: (
     var exportIds by remember { mutableStateOf<Set<String>?>(null) }
     var pendingIds by remember { mutableStateOf<Set<String>?>(null) }
     var pickMode by remember { mutableStateOf(false) }
-    suspend fun load() { items = withContext(Dispatchers.IO) { Vault.items(context) } }
+    suspend fun load() { items = if (decoy) emptyList() else withContext(Dispatchers.IO) { Vault.items(context) } }
     LaunchedEffect(Unit) { load() }
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     fun work(block: suspend () -> Unit) {
@@ -310,6 +350,7 @@ private fun VaultContent(onChangePin: () -> Unit, onLock: () -> Unit, onClose: (
                 ?: error("Could not open the file")
             saved = true
             say("Saved $n item(s) to the encrypted backup")
+            if (only == null) { Vault.recordBackup(context, n); secVersion++ }
             if (only != null) { picked = emptySet(); pickMode = false }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -369,9 +410,9 @@ private fun VaultContent(onChangePin: () -> Unit, onLock: () -> Unit, onClose: (
                 })
             else ScreenBar("Private Vault", onClose, Modifier.statusBarsPadding()) {
                     Action(Icons.Default.Lock, "Lock Vault") { onLock() }
-                    Box {
+                    if (!decoy) Box {
                         Action(Icons.Default.MoreVert, "More") { menu = true }
-                        DropdownMenu(menu, { menu = false }, offset = DpOffset((-8).dp, 12.dp)) {
+                        AppDropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem({ Text("Change PIN") }, { menu = false; onChangePin() })
                             DropdownMenuItem({ Text("Export backup") }, {
                                 menu = false
@@ -383,20 +424,14 @@ private fun VaultContent(onChangePin: () -> Unit, onLock: () -> Unit, onClose: (
                                 pickMode = true
                             }, enabled = list.isNotEmpty())
                             DropdownMenuItem({ Text("Import backup") }, { menu = false; onPicking(true); open.launch(arrayOf("*/*")) })
-                            DropdownMenuItem({
-                                Column(Modifier.padding(vertical = 8.dp)) {
-                                    Text("Fingerprint unlock")
-                                    Text("Uses fingerprints enrolled in your device lock screen. Turn off to require PIN only.",
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }, { Prefs.chooseVaultFingerprint(!Prefs.vaultFingerprint) },
-                                trailingIcon = { Switch(Prefs.vaultFingerprint, null, colors = appSwitchColors()) })
+                            DropdownMenuItem({ Text("Vault settings") }, { menu = false; settings = true },
+                                leadingIcon = { Icon(Icons.Default.Settings, null) })
                         }
                     }
             }
         },
         bottomBar = {
-            if (picked.isNotEmpty()) ActionBar(listOf(
+            if (picked.isNotEmpty()) ActionBar(vault = true, actions = listOf(
                 BarAction(Icons.Default.Restore, "Restore") { restore(list.filter { it.id in picked }) },
                 BarAction(Icons.Default.Archive, "Export selected") { exportIds = picked; backupMode = "export" },
                 BarAction(Icons.Default.Delete, "Delete") { askDelete = list.filter { it.id in picked } }
@@ -406,13 +441,17 @@ private fun VaultContent(onChangePin: () -> Unit, onLock: () -> Unit, onClose: (
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
                 items == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                list.isEmpty() -> Column(Modifier.align(Alignment.Center).padding(32.dp).widthIn(max = 420.dp),
+                list.isEmpty() -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.Lock, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    VaultGauge(list, sec, { settings = true }, decoy, Modifier.padding(16.dp).widthIn(max = 560.dp))
+                    Column(Modifier.padding(horizontal = 32.dp, vertical = 16.dp).widthIn(max = 420.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.Lock, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary)
                     Text("Your Vault is empty", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
                     Text("Select photos in the gallery and tap Vault to hide them here",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    }
                 }
                 else -> Column(Modifier.fillMaxSize()) {
                   Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
@@ -424,6 +463,9 @@ private fun VaultContent(onChangePin: () -> Unit, onLock: () -> Unit, onClose: (
                   }
                   LazyVerticalGrid(GridCells.Adaptive(110.dp), Modifier.weight(1f), contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 100.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    item(key = "gauge", span = { GridItemSpan(maxLineSpan) }, contentType = "gauge") {
+                        VaultGauge(list, sec, { settings = true }, decoy, Modifier.padding(horizontal = 16.dp, vertical = 12.dp).widthIn(max = 560.dp))
+                    }
                     items(list, key = { it.id }, contentType = { "vault" }) { item ->
                         val bitmap by produceState<Bitmap?>(null, item.id) {
                             value = withContext(Dispatchers.Default) { Vault.thumb(context, item) }
@@ -449,6 +491,8 @@ private fun VaultContent(onChangePin: () -> Unit, onLock: () -> Unit, onClose: (
             }
         }
     }
+    if (settings) VaultSettingsDialog(sec, decoy, { settings = false }, { secVersion++ }, { settings = false; decoySetup = true })
+    if (decoySetup && realPinLength > 0) DecoySetup(realPinLength, { decoySetup = false; secVersion++; Pill.show("Decoy PIN set") }, { decoySetup = false })
     viewing?.let { start ->
         if (start in list.indices) VaultPager(list, start, { viewing = null }, { restore(listOf(it)) }, { askDelete = listOf(it) })
     }
@@ -461,7 +505,7 @@ private fun VaultContent(onChangePin: () -> Unit, onLock: () -> Unit, onClose: (
         val summary = "${itemCount(target.size)} • ${Formatter.formatShortFileSize(context, target.sumOf { it.size })}"
         GlassDialog({ backupMode = null }, title = { Text(if (export) "Export encrypted backup" else "Import backup") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (export) Text(if (exportIds == null) "Backing up the whole Vault: $summary" else "Backing up only the selected items: $summary",
                         style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                     Text(if (export) "Choose a password (at least 8 characters). Without it the backup cannot be opened, and it cannot be recovered."
@@ -500,18 +544,18 @@ private fun VaultContent(onChangePin: () -> Unit, onLock: () -> Unit, onClose: (
                     Text(if (export) (if (exportIds != null) "Export selected" else "Export") else "Import")
                 }
             },
-            dismissButton = { TextButton({ backupMode = null; exportIds = null }) { Text("Cancel") } })
+            dismissButton = { TextButton({ backupMode = null; exportIds = null }) { Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis) } })
     }
     // The question is cleared the moment you answer, so it can never appear twice
     askDelete?.let { target ->
         GlassDialog({ askDelete = null }, title = { Text("Delete permanently?") },
-            text = { Text("${target.size} item(s) will be erased from the Vault and cannot be recovered.") },
+            text = { Text("${itemCount(target.size)} will be erased from the Vault and cannot be recovered.") },
             confirmButton = { TextButton({ askDelete = null; delete(target) },
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete permanently") } },
-            dismissButton = { TextButton({ askDelete = null }) { Text("Cancel") } })
+            dismissButton = { TextButton({ askDelete = null }) { Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis) } })
     }
     if (job != null) GlassDialog({}, title = { Text("Working…") }, text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
-        confirmButton = { TextButton({ job?.cancel() }) { Text("Cancel") } })
+        confirmButton = { TextButton({ job?.cancel() }) { Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis) } })
 }
 
 @Composable
@@ -525,6 +569,7 @@ private fun VaultPager(
     val motion = rememberPageMotion()
     val close = { motion.close(onClose) }
     FullScreen(close, motion = motion) {
+        ObsidianTheme {
         Scaffold(
             containerColor = Color.Black,
             topBar = {
@@ -532,7 +577,7 @@ private fun VaultPager(
                     navigationIcon = { IconButton(close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
             },
             bottomBar = {
-                ActionBar(listOf(
+                ActionBar(vault = true, actions = listOf(
                     BarAction(Icons.Default.Restore, "Restore") { onRestore(current) },
                     BarAction(Icons.Default.Delete, "Delete") { onDelete(current) },
                     BarAction(Icons.Default.Info, "Info") { info = true }
@@ -557,8 +602,10 @@ private fun VaultPager(
                 }
             }
         }
+    
+        }
     }
-    if (info) GlassDialog({ info = false }, confirmButton = { TextButton({ info = false }) { Text("Close") } },
+    if (info) GlassDialog({ info = false }, confirmButton = { TextButton({ info = false }) { Text("Close", maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         title = { Text("Details") }, text = {
             Text("${current.name}\n${current.mime}\n${Formatter.formatFileSize(context, current.size)}\n" +
                 DateFormat.getDateTimeInstance().format(Date(current.date)))
@@ -609,10 +656,203 @@ fun rememberVaultMover(onDone: () -> Unit): (List<Media>) -> Unit {
     }
     if (job != null) GlassDialog({}, title = { Text("Securing your files…") },
         text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
-        confirmButton = { TextButton({ job?.cancel(); say("Cancelled. The originals were not touched.") }) { Text("Cancel") } })
+        confirmButton = { TextButton({ job?.cancel(); say("Cancelled. The originals were not touched.") }) { Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis) } })
     return { items ->
         if (items.isNotEmpty()) scope.launch {
             if (withContext(Dispatchers.IO) { Vault.isSetUp(context) }) start(items) else pending = items
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Obsidian & Champagne Gold
+// ---------------------------------------------------------------------------------------------------------------
+
+private val Obsidian = Color(0xFF0B0A08)
+private val Champagne = Color(0xFFD4AF37)
+private val Copper = Color(0xFFB07A2C)
+
+private val ObsidianScheme = darkColorScheme(
+    primary = Champagne, onPrimary = Color(0xFF241A05),
+    primaryContainer = Color(0xFF3A2E14), onPrimaryContainer = Color(0xFFF5E3BC),
+    secondary = Color(0xFFD9C48F), onSecondary = Color(0xFF231C08),
+    secondaryContainer = Color(0xFF332B14), onSecondaryContainer = Color(0xFFEFE0B5),
+    tertiary = Color(0xFFC79A55), onTertiary = Color(0xFF241A05),
+    background = Obsidian, onBackground = Color(0xFFEDE6D6),
+    surface = Obsidian, onSurface = Color(0xFFEDE6D6),
+    surfaceVariant = Color(0xFF2A261D), onSurfaceVariant = Color(0xFFCBBF9F),
+    outline = Color(0xFF8F8467), outlineVariant = Color(0xFF3A3427),
+    surfaceContainerLowest = Color(0xFF070605), surfaceContainerLow = Color(0xFF11100C),
+    surfaceContainer = Color(0xFF171510), surfaceContainerHigh = Color(0xFF1F1C15),
+    surfaceContainerHighest = Color(0xFF29251C),
+    error = Color(0xFFFF8A80), onError = Color(0xFF3B0A06)
+)
+
+/** The Vault always wears this look, in light and dark mode. */
+@Composable
+private fun ObsidianTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = ObsidianScheme, typography = MaterialTheme.typography) {
+        Surface(Modifier.fillMaxSize(), color = Obsidian, contentColor = MaterialTheme.colorScheme.onBackground) {
+            LightSystemIcons()
+            content()
+        }
+    }
+}
+
+@Composable
+private fun LegendLine(color: Color, title: String, detail: String) {
+    Row(Modifier.padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.labelLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** A ring of encrypted storage (photos and videos) with the .jgv backup status beside it. */
+@Composable
+private fun VaultGauge(list: List<VaultItem>, sec: Vault.Security, onSettings: () -> Unit, decoy: Boolean, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val photos = list.filter { !it.video }
+    val videos = list.filter { it.video }
+    val photoBytes = photos.sumOf { it.size }
+    val videoBytes = videos.sumOf { it.size }
+    val total = (photoBytes + videoBytes).coerceAtLeast(1L)
+    val photoSweep by animateFloatAsState(if (list.isEmpty()) 0f else 360f * photoBytes / total, tween(700), label = "photoArc")
+    val videoSweep by animateFloatAsState(if (list.isEmpty()) 0f else 360f * videoBytes / total, tween(700), label = "videoArc")
+    val track = MaterialTheme.colorScheme.outlineVariant
+    val backedUp = sec.backupAt > 0L
+    val missing = (list.size - sec.backupCount).coerceAtLeast(0)
+    val current = backedUp && missing == 0
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, Champagne.copy(alpha = 0.35f))) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(128.dp), Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val stroke = 14.dp.toPx()
+                    val box = Size(size.width - stroke, size.height - stroke)
+                    val corner = Offset(stroke / 2, stroke / 2)
+                    drawArc(track, 0f, 360f, false, corner, box, style = Stroke(stroke))
+                    val gap = if (photoSweep > 1f && videoSweep > 1f) 6f else 0f
+                    if (photoSweep > 1f) drawArc(Champagne, -90f, (photoSweep - gap).coerceAtLeast(1f), false, corner, box,
+                        style = Stroke(stroke, cap = StrokeCap.Round))
+                    if (videoSweep > 1f) drawArc(Copper, -90f + photoSweep, (videoSweep - gap).coerceAtLeast(1f), false, corner, box,
+                        style = Stroke(stroke, cap = StrokeCap.Round))
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(Formatter.formatShortFileSize(context, photoBytes + videoBytes), style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold, color = Champagne)
+                    Text("Encrypted", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                LegendLine(Champagne, "Photos", "${photos.size} • ${Formatter.formatShortFileSize(context, photoBytes)}")
+                LegendLine(Copper, "Videos", "${videos.size} • ${Formatter.formatShortFileSize(context, videoBytes)}")
+                LegendLine(if (current) Champagne else Color(0xFFFF9E57), ".jgv backup", when {
+                    decoy || !backedUp -> "Not backed up yet"
+                    current -> "Up to date, " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(sec.backupAt))
+                    else -> "$missing new item${if (missing == 1) "" else "s"} since " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(sec.backupAt))
+                })
+                if (!decoy) TextButton(onSettings, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                    Icon(Icons.Default.Settings, null, Modifier.size(18.dp))
+                    Text("Vault settings", Modifier.padding(start = 6.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultToggle(title: String, note: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(note, style = MaterialTheme.typography.bodySmall, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked, onChange, enabled = enabled, colors = appSwitchColors(vault = true))
+    }
+}
+
+@Composable
+private fun VaultSettingsDialog(sec: Vault.Security, decoy: Boolean, onClose: () -> Unit, onChanged: () -> Unit, onSetDecoy: () -> Unit) {
+    val context = LocalContext.current
+    var confirmWipe by remember { mutableStateOf(false) }
+    val enrolled = BiometricManager.from(context).canAuthenticate(BIOMETRIC) == BiometricManager.BIOMETRIC_SUCCESS
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) Prefs.chooseVaultIntruder(2) else Toast.makeText(context, "Camera permission is needed for Intruder Selfie", Toast.LENGTH_LONG).show()
+    }
+    GlassSheetDialog(onClose) {
+        // 10 dp between rows; every section header adds 4 dp on top of that, so the gap before it is 14 dp
+        Column(Modifier.padding(16.dp).heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.8f).dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Vault settings", style = MaterialTheme.typography.titleLarge, color = Champagne)
+            Text("Unlock", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            VaultToggle("Face & Fingerprint unlock",
+                if (enrolled) "Uses the face or fingerprint set up in your phone's lock screen settings. The PIN always works too."
+                else "Set up a face or fingerprint in your phone's settings first.",
+                Prefs.vaultFingerprint && enrolled, enrolled) { Prefs.chooseVaultFingerprint(it) }
+            Text("Quick lock", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            VaultToggle("Flip to lock", "Locks the Vault when the phone is put face down", Prefs.vaultFlipLock) { Prefs.chooseVaultFlipLock(it) }
+            VaultToggle("Shake to lock", "Locks the Vault when the phone is shaken hard", Prefs.vaultShakeLock) { Prefs.chooseVaultShakeLock(it) }
+            VaultToggle("Lock when minimized", "Locks the moment you leave the app", Prefs.vaultLockOnMinimize) { Prefs.chooseVaultLockOnMinimize(it) }
+            Text("Intruder Selfie", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Takes a silent front-camera photo after wrong PINs and keeps it encrypted in the Vault. Android shows its camera dot while it does.",
+                style = MaterialTheme.typography.bodySmall, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val choices = listOf(0, 2, 3)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf("Off", "After 2", "After 3").forEachIndexed { i, label ->
+                    SegmentedButton(Prefs.vaultIntruder == choices[i], {
+                        if (choices[i] == 0) Prefs.chooseVaultIntruder(0)
+                        else if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) Prefs.chooseVaultIntruder(choices[i])
+                        else camera.launch(Manifest.permission.CAMERA)
+                    }, SegmentedButtonDefaults.itemShape(i, 3), modifier = Modifier.heightIn(min = 44.dp)) { Text(label, maxLines = 1, softWrap = false) }
+                }
+            }
+            Text("Decoy Vault & Self-destruct", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Decoy PIN", style = MaterialTheme.typography.bodyLarge)
+                    Text(if (sec.decoy) "Set. Typing it opens an empty Vault." else "A second PIN that opens an empty Vault, for when you are made to unlock it.",
+                        style = MaterialTheme.typography.bodySmall, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton({ onSetDecoy() }) { Text(if (sec.decoy) "Change" else "Set") }
+                if (sec.decoy) TextButton({ Vault.setDecoyPin(context, null); onChanged() }) { Text("Remove", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            VaultToggle("Erase after 10 wrong PINs", "Deletes everything in the Vault for good after 10 wrong PINs in a row", sec.wipe) {
+                if (it) confirmWipe = true else { Vault.setWipe(context, false); onChanged() }
+            }
+            TextButton(onClose, Modifier.align(Alignment.End)) { Text("Done", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+    if (confirmWipe) GlassDialog({ confirmWipe = false }, title = { Text("Turn on self-destruct?") },
+        text = { Text("After 10 wrong PINs in a row, every item in the Vault and its key are erased and cannot be recovered. Export a .jgv backup first.") },
+        confirmButton = {
+            TextButton({ Vault.setWipe(context, true); confirmWipe = false; onChanged() },
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Turn on") }
+        },
+        dismissButton = { TextButton({ confirmWipe = false }) { Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis) } })
+}
+
+@Composable
+private fun DecoySetup(length: Int, onDone: () -> Unit, onCancel: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var error by remember { mutableStateOf<String?>(null) }
+    val motion = rememberPageMotion()
+    val cancel = { motion.close(onCancel) }
+    FullScreen(cancel, motion = motion) {
+        ObsidianTheme {
+            Column(Modifier.systemBarsPadding().fillMaxSize().padding(bottom = 32.dp), Arrangement.Bottom, Alignment.CenterHorizontally) {
+                PinPad("Choose a decoy PIN ($length digits)", error, length, { pin ->
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { Vault.setDecoyPin(context, pin) }
+                        if (ok) motion.close(onDone) else error = "Use a different PIN of $length digits"
+                    }
+                }) { TextButton(cancel) { Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+            }
         }
     }
 }

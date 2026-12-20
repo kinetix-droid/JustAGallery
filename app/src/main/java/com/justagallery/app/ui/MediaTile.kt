@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Favorite
+import com.justagallery.app.ui.theme.Cobalt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,6 +28,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -35,12 +38,21 @@ import com.justagallery.app.data.gridThumbPx
 import java.text.DateFormat
 import java.util.Date
 
+private val SmokedFill = Color(0x9E000000) // black at 0.62
+private val SmokedRim = Color(0x26FFFFFF) // white at 0.15
+
 /** One photo or video, as a square tile or (with [list]) a row. Used by Photos, folders and the Bin. */
 @Composable
 internal fun MediaTile(
     m: Media, on: Boolean, selecting: Boolean, list: Boolean, onToggle: () -> Unit,
     /** Width / height for the masonry layout; null keeps the tile square. */
     aspect: Float? = null,
+    /** A stack badge such as "Burst • 6", drawn at the bottom right. */
+    badge: String? = null,
+    /** Why a search found this photo, e.g. "Matched text in image", drawn at the bottom left. */
+    note: String? = null,
+    /** Draws the small heart for a favorite, top right. */
+    favorite: Boolean = false,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -52,7 +64,7 @@ internal fun MediaTile(
     val source = remember { MutableInteractionSource() }
     val touch = (if (scale == null) Modifier else Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value })
         .clip(shape)
-        .then(if (on) Modifier.border(2.dp, primary, shape) else Modifier)
+        .then(if (on) Modifier.border(2.dp, Cobalt, shape) else Modifier)
         .combinedClickable(source, LocalIndication.current, onLongClick = { tick(); onToggle() }, onClick = onClick)
     val fit = ContentScale.Crop // always fills the tile edge to edge: no grey letterbox bars
 
@@ -63,19 +75,31 @@ internal fun MediaTile(
                 val request = remember(m.uri, px) { ImageRequest.Builder(context).data(Uri.parse(m.uri)).size(px).build() }
                 AsyncImage(request, m.name, Modifier.fillMaxSize(), contentScale = fit)
             } else ThumbImage(m, Modifier.fillMaxSize(), scale = fit)
+            // Every badge is a smoked pill: black at 0.62, a 1.dp white 0.15 rim and white text. Colours are file-level
+            // constants, so a tile allocates no brushes while it scrolls.
             if (!list && m.isVideo && m.duration > 0) Row(
                 Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(CircleShape)
-                    .background(Color(0x99000000))
+                    .background(SmokedFill).border(1.dp, SmokedRim, CircleShape)
                     .padding(start = 5.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.PlayArrow, null, Modifier.size(13.dp), tint = Color.White)
                 Text(clock(m.duration), color = Color.White, style = MaterialTheme.typography.labelSmall)
             }
+            if (!list && badge != null) Text(badge, Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(CircleShape)
+                .background(SmokedFill).border(1.dp, SmokedRim, CircleShape).padding(horizontal = 8.dp, vertical = 2.dp),
+                color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            if (!list && note != null) Text(note, Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(8.dp))
+                .background(SmokedFill).border(1.dp, SmokedRim, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                color = Color.White, fontSize = 9.sp, lineHeight = 11.sp, maxLines = 2)
+            if (!list && favorite && !selecting) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
+                .clip(CircleShape).background(SmokedFill).border(1.dp, SmokedRim, CircleShape), Alignment.Center) {
+                Icon(Icons.Default.Favorite, "Favorite", Modifier.size(13.dp), tint = Color.White)
+            }
             if (on) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(22.dp)
-                .clip(CircleShape).background(primary).border(1.5.dp, Color.White, CircleShape), Alignment.Center) {
+                .clip(CircleShape).background(Cobalt).border(1.5.dp, Color.White, CircleShape), Alignment.Center) {
                 Icon(Icons.Default.Check, "Selected", Modifier.size(14.dp), tint = Color.White)
             } else if (selecting) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(22.dp)
-                .border(2.dp, Color.White, CircleShape))
+                .clip(CircleShape).background(SmokedFill).border(1.5.dp, Color.White, CircleShape))
         }
     }
 
@@ -90,6 +114,7 @@ internal fun MediaTile(
                 m.duration.takeIf { m.isVideo && it > 0 }?.let { clock(it) })
             Text(parts.joinToString(" • "), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            (note ?: badge)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
         }
     }
 }

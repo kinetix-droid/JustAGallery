@@ -16,10 +16,10 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "com.justagallery.app"
-        minSdk = 24
+        minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 6
+        versionName = "2.0"
     }
     signingConfigs {
         if (!releaseKey.isEmpty) create("release") {
@@ -65,4 +65,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("me.saket.telephoto:zoomable-image-coil:0.14.0")
+    // PrintHelper for "Print" (a single tiny artifact, no other transitive weight)
+    implementation("androidx.print:print:1.0.0")
 }

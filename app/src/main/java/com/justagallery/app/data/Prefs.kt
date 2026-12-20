@@ -28,12 +28,19 @@ object Prefs {
         private set
     var dynamic by mutableStateOf(false)
         private set
-    var theme by mutableStateOf("system") // system, light or dark
+    /** Theme Mode: "system" (follows the phone, dark side is Dark), "light", "dark" or "oled" (true black). */
+    var theme by mutableStateOf("system")
         private set
-    var oled by mutableStateOf(false)
-        private set
-    /** "frost" (HyperOS 4 Frost, default) or "liquid". */
+    /** True OLED mode: pure black canvas. Derived from [theme] so the two can never disagree. */
+    val oled: Boolean get() = theme == "oled"
+    /** Surface Style of floating chrome: "solid", "frost" (Frosted Glass, default) or "liquid" (Liquid Glass). */
     var glassStyle by mutableStateOf("frost")
+        private set
+    /** The "On this day" memories row above Photos. */
+    var memories by mutableStateOf(true)
+        private set
+    /** The day (see dayStamp) on which the memories row was dismissed; it returns the next day. */
+    var memoriesDismissed by mutableIntStateOf(0)
         private set
     var chips by mutableStateOf(true)
         private set
@@ -54,6 +61,28 @@ object Prefs {
     /** Light system vibrations (Settings > Haptics). On by default. */
     var haptics by mutableStateOf(true)
         private set
+    /** Days an item stays in the Bin before it is deleted for good: 0 (never), 15, 30 or 90. */
+    var binDays by mutableIntStateOf(30)
+        private set
+    var showWhatsApp by mutableStateOf(false)
+        private set
+    /** WhatsApp package name to the folder the user granted (Android 11 and newer). */
+    var waTrees by mutableStateOf(emptyMap<String, String>())
+        private set
+    var groupBursts by mutableStateOf(true)
+        private set
+    /** Burst group to the frame the user picked as its best shot. */
+    var burstBest by mutableStateOf(emptyMap<String, String>())
+        private set
+    var vaultFlipLock by mutableStateOf(false)
+        private set
+    var vaultShakeLock by mutableStateOf(false)
+        private set
+    var vaultLockOnMinimize by mutableStateOf(true)
+        private set
+    /** Wrong PIN attempts before the Vault takes an Intruder Selfie: 0 (off), 2 or 3. */
+    var vaultIntruder by mutableIntStateOf(0)
+        private set
     /** Album name to item addresses. Nothing on disk is copied. */
     var virtualAlbums by mutableStateOf(emptyMap<String, Set<String>>())
         private set
@@ -68,14 +97,31 @@ object Prefs {
         sortMode = store.getString("sort", "newest") ?: "newest"
         dynamic = store.getBoolean("dynamic", false)
         theme = store.getString("theme", "system") ?: "system"
-        oled = store.getBoolean("oled", false)
+        // v2.1 kept "Pure black" as a separate switch; v2.2 folds it into Theme Mode
+        if (theme == "dark" && store.getBoolean("oled", false)) {
+            theme = "oled"
+            store.edit().putString("theme", theme).remove("oled").apply()
+        }
+        if (theme !in listOf("system", "light", "dark", "oled")) theme = "system"
         glassStyle = store.getString("glassStyle", "frost") ?: "frost"
+        if (glassStyle !in listOf("solid", "frost", "liquid")) glassStyle = "frost"
         chips = store.getBoolean("chips", true)
+        memories = store.getBoolean("memories", true)
+        memoriesDismissed = store.getInt("memoriesDismissed", 0)
         pinned = store.getStringSet("pinned", emptySet())!!.toSet()
         showVaultCard = store.getBoolean("showVaultCard", true)
         showBinCard = store.getBoolean("showBinCard", true)
         vaultFingerprint = store.getBoolean("vaultFingerprint", false)
         haptics = store.getBoolean("uiHaptics", true)
+        binDays = store.getInt("binDays", 30)
+        showWhatsApp = store.getBoolean("showWhatsApp", false)
+        groupBursts = store.getBoolean("groupBursts", true)
+        vaultFlipLock = store.getBoolean("vaultFlipLock", false)
+        vaultShakeLock = store.getBoolean("vaultShakeLock", false)
+        vaultLockOnMinimize = store.getBoolean("vaultLockOnMinimize", true)
+        vaultIntruder = store.getInt("vaultIntruder", 0)
+        waTrees = readMap("waTrees")
+        burstBest = readMap("burstBest")
         virtualAlbums = runCatching {
             val json = org.json.JSONObject(store.getString("virtual", "{}") ?: "{}")
             json.keys().asSequence().associateWith { key ->
@@ -100,9 +146,10 @@ object Prefs {
         hiddenTypes = if (t in hiddenTypes) hiddenTypes - t else hiddenTypes + t
         store.edit().putStringSet("types", hiddenTypes).apply()
     }
+    fun chooseMemories(v: Boolean) { memories = v; store.edit().putBoolean("memories", v).apply() }
+    fun dismissMemories(day: Int) { memoriesDismissed = day; store.edit().putInt("memoriesDismissed", day).apply() }
     fun chooseChips(v: Boolean) { chips = v; store.edit().putBoolean("chips", v).apply() }
     fun chooseGlassStyle(v: String) { glassStyle = v; store.edit().putString("glassStyle", v).apply() }
-    fun chooseOled(v: Boolean) { oled = v; store.edit().putBoolean("oled", v).apply() }
     fun togglePin(id: String) {
         pinned = if (id in pinned) pinned - id else pinned + id
         store.edit().putStringSet("pinned", pinned).apply()
@@ -111,6 +158,27 @@ object Prefs {
     fun chooseShowVaultCard(v: Boolean) { showVaultCard = v; store.edit().putBoolean("showVaultCard", v).apply() }
     fun chooseShowBinCard(v: Boolean) { showBinCard = v; store.edit().putBoolean("showBinCard", v).apply() }
     fun chooseVaultFingerprint(v: Boolean) { vaultFingerprint = v; store.edit().putBoolean("vaultFingerprint", v).apply() }
+    private fun readMap(key: String): Map<String, String> = runCatching {
+        val json = org.json.JSONObject(store.getString(key, "{}") ?: "{}")
+        json.keys().asSequence().associateWith { json.getString(it) }
+    }.getOrDefault(emptyMap())
+    private fun writeMap(key: String, value: Map<String, String>) {
+        val json = org.json.JSONObject()
+        value.forEach { (k, v) -> json.put(k, v) }
+        store.edit().putString(key, json.toString()).apply()
+    }
+    fun chooseBinDays(v: Int) { binDays = v; store.edit().putInt("binDays", v).apply() }
+    fun chooseShowWhatsApp(v: Boolean) { showWhatsApp = v; store.edit().putBoolean("showWhatsApp", v).apply() }
+    fun setWaTree(pkg: String, uri: String?) {
+        waTrees = if (uri == null) waTrees - pkg else waTrees + (pkg to uri)
+        writeMap("waTrees", waTrees)
+    }
+    fun chooseGroupBursts(v: Boolean) { groupBursts = v; store.edit().putBoolean("groupBursts", v).apply() }
+    fun chooseBurstBest(group: String, uri: String) { burstBest = burstBest + (group to uri); writeMap("burstBest", burstBest) }
+    fun chooseVaultFlipLock(v: Boolean) { vaultFlipLock = v; store.edit().putBoolean("vaultFlipLock", v).apply() }
+    fun chooseVaultShakeLock(v: Boolean) { vaultShakeLock = v; store.edit().putBoolean("vaultShakeLock", v).apply() }
+    fun chooseVaultLockOnMinimize(v: Boolean) { vaultLockOnMinimize = v; store.edit().putBoolean("vaultLockOnMinimize", v).apply() }
+    fun chooseVaultIntruder(v: Int) { vaultIntruder = v; store.edit().putInt("vaultIntruder", v).apply() }
     fun chooseHaptics(v: Boolean) { haptics = v; store.edit().putBoolean("uiHaptics", v).apply() }
 
     private fun saveAlbums(value: Map<String, Set<String>>) {

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -16,6 +17,8 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.RectF
 import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
@@ -39,8 +42,9 @@ internal val FullCrop = Rect(0f, 0f, 1f, 1f)
 /** Slider values are -1..1 (0..1 when [min] is 0). The order here is the order on screen. */
 internal enum class Adjustment(val label: String, val min: Int = -100) {
     Exposure("Exposure"), Brightness("Brightness"), Contrast("Contrast"), Highlights("Highlights"),
-    Shadows("Shadows"), Saturation("Saturation"), Warmth("Warmth"), Tint("Tint"), Sharpness("Sharpness", 0),
-    Vignette("Vignette", 0), Blacks("Blacks"), Whites("Whites"), Midtones("Midtones")
+    Shadows("Shadows"), Saturation("Saturation"), Vibrance("Vibrance"), Warmth("Warmth"), Tint("Tint"), Sharpness("Sharpness", 0),
+    Vignette("Vignette", 0), Blacks("Blacks"), Whites("Whites"), Midtones("Midtones"),
+    Grain("Grain", 0), TiltH("Tilt H"), TiltV("Tilt V")
 }
 
 private fun tone(r: Float, g: Float, b: Float, lift: Float) = floatArrayOf(
@@ -79,10 +83,10 @@ internal fun colorMatrixFor(filter: Int, value: (Adjustment) -> Float): FloatArr
 /** The adjustments that need real pixel work. */
 internal data class Detail(
     val highlights: Float, val shadows: Float, val sharpness: Float,
-    val blacks: Float, val whites: Float, val midtones: Float
+    val blacks: Float, val whites: Float, val midtones: Float, val vibrance: Float = 0f
 ) {
     val isNeutral get() = highlights == 0f && shadows == 0f && sharpness == 0f &&
-        blacks == 0f && whites == 0f && midtones == 0f
+        blacks == 0f && whites == 0f && midtones == 0f && vibrance == 0f
 }
 
 /** Writes [source] with [d] applied into [out] (same size). Splits the rows over four coroutines. */
@@ -103,6 +107,7 @@ internal suspend fun applyDetail(source: IntArray, out: IntArray, w: Int, h: Int
         (d.highlights * 90f * high * (1f - high * 0.5f) + d.shadows * 90f * low * (1f - low * 0.5f)).roundToInt()
     }
     val amount = (d.sharpness * 160).toInt() // 256ths of the difference from the four neighbours
+    val vib = (d.vibrance * 256).toInt() // 256ths; dull colours move most, vivid ones hardly at all
 
     coroutineScope {
         val chunk = (h + 3) / 4
@@ -131,6 +136,16 @@ internal suspend fun applyDetail(source: IntArray, out: IntArray, w: Int, h: Int
                         r = (r + add).coerceIn(0, 255)
                         g = (g + add).coerceIn(0, 255)
                         b = (b + add).coerceIn(0, 255)
+                        if (vib != 0) {
+                            val top = maxOf(r, maxOf(g, b))
+                            val low = minOf(r, minOf(g, b))
+                            val sat = if (top == 0) 0 else (top - low) * 255 / top
+                            val k = vib * (255 - sat) / 255
+                            val gray = (r * 77 + g * 150 + b * 29) shr 8
+                            r = (r + (((r - gray) * k) shr 8)).coerceIn(0, 255)
+                            g = (g + (((g - gray) * k) shr 8)).coerceIn(0, 255)
+                            b = (b + (((b - gray) * k) shr 8)).coerceIn(0, 255)
+                        }
                         out[row + x] = (c and -0x1000000) or (r shl 16) or (g shl 8) or b
                     }
                 }
@@ -171,6 +186,83 @@ internal fun unstraighten(p: Offset, degrees: Float, w: Int, h: Int): Offset {
     return Offset((x * c - y * s) / grow / w + 0.5f, (x * s + y * c) / grow / h + 0.5f)
 }
 
+/** Most the picture's edge is pushed out at full Tilt: 18% of the frame. */
+internal const val KeystoneMax = 0.18f
+
+/**
+ * Where the four corners (top left, top right, bottom right, bottom left) of the picture go for horizontal tilt [h] and
+ * vertical tilt [v], each -1..1, as fractions of the frame. The wider edge is pushed past the frame, so the frame is
+ * always filled and no corner is left empty.
+ */
+internal fun keystoneQuad(h: Float, v: Float): FloatArray {
+    val a = KeystoneMax * v
+    val b = KeystoneMax * h
+    val topX = maxOf(a, 0f)
+    val bottomX = maxOf(-a, 0f)
+    val leftY = maxOf(b, 0f)
+    val rightY = maxOf(-b, 0f)
+    return floatArrayOf(-topX, -leftY, 1f + topX, -rightY, 1f + bottomX, 1f + rightY, -bottomX, 1f + leftY)
+}
+
+/** The perspective matrix for a frame at [left], [top] of size [w] x [hgt]. */
+internal fun keystoneMatrix(h: Float, v: Float, left: Float, top: Float, w: Float, hgt: Float): Matrix {
+    val q = keystoneQuad(h, v)
+    val src = floatArrayOf(left, top, left + w, top, left + w, top + hgt, left, top + hgt)
+    val dst = FloatArray(8) { if (it % 2 == 0) left + q[it] * w else top + q[it] * hgt }
+    return Matrix().also { it.setPolyToPoly(src, 0, dst, 0, 4) }
+}
+
+/** Turns a point (fractions of the frame) on the tilt-corrected picture back into the uncorrected one. */
+internal fun unkeystone(p: Offset, h: Float, v: Float): Offset {
+    if (h == 0f && v == 0f) return p
+    val inverse = Matrix()
+    if (!keystoneMatrix(h, v, 0f, 0f, 1f, 1f).invert(inverse)) return p
+    val pts = floatArrayOf(p.x, p.y)
+    inverse.mapPoints(pts)
+    return Offset(pts[0], pts[1])
+}
+
+/** Keystone correction baked into a bitmap of unchanged size. */
+private fun keystone(b: Bitmap, h: Float, v: Float): Bitmap {
+    if (h == 0f && v == 0f) return b
+    val out = Bitmap.createBitmap(b.width, b.height, Bitmap.Config.ARGB_8888)
+    Canvas(out).apply {
+        concat(keystoneMatrix(h, v, 0f, 0f, b.width.toFloat(), b.height.toFloat()))
+        drawBitmap(b, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+    }
+    return out
+}
+
+/** One grain pixel covers 1/1100 of the picture's long side, in the preview and in the saved file alike. */
+internal const val GrainDivisor = 1100f
+private var grainTile: Bitmap? = null
+
+private fun grainBitmap(): Bitmap {
+    grainTile?.let { return it }
+    val size = 256
+    val random = java.util.Random(7)
+    val px = IntArray(size * size) {
+        val g = random.nextInt(256)
+        val alpha = abs(g - 128) * 2
+        android.graphics.Color.argb(alpha, if (g >= 128) 255 else 0, if (g >= 128) 255 else 0, if (g >= 128) 255 else 0)
+    }
+    return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888).also { grainTile = it }
+}
+
+/** Film grain over the rectangle: speckles of light and dark, [amount] 0..1, each grain [pixel] px across. */
+internal fun drawGrain(canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float, amount: Float, pixel: Float, keepTransparent: Boolean) {
+    val shader = BitmapShader(grainBitmap(), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+    val scale = pixel.coerceAtLeast(0.6f)
+    shader.setLocalMatrix(Matrix().apply { setScale(scale, scale); postTranslate(left, top) })
+    val paint = Paint().apply {
+        this.shader = shader
+        isFilterBitmap = true
+        alpha = (amount * 0.55f * 255).roundToInt().coerceIn(0, 255)
+        if (keepTransparent) xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+    }
+    canvas.drawRect(left, top, right, bottom, paint)
+}
+
 /** The same tilt as the on-screen preview, baked into a bitmap of unchanged size. */
 private fun straighten(b: Bitmap, degrees: Float): Bitmap {
     if (degrees == 0f) return b
@@ -189,6 +281,7 @@ internal fun lockRatio(aspect: String, w: Int, h: Int): Float? {
     val long = when (aspect) {
         "1:1" -> 1f
         "4:5" -> 5f / 4
+        "3:4" -> 4f / 3
         "16:9" -> 16f / 9
         "Original" -> return w.toFloat() / h
         else -> return null
@@ -312,13 +405,61 @@ private fun obscure(b: Bitmap, cx: Int, cy: Int, r: Int, smooth: Boolean) {
     Canvas(b).drawBitmap(Bitmap.createScaledBitmap(small, w, h, smooth), x.toFloat(), y.toFloat(), null)
 }
 
+/**
+ * A text overlay or watermark. [x] and [y] are the centre as fractions of the finished (cropped) picture, so the text
+ * stays upright whatever is rotated or cropped; [size] is 0..1.
+ */
+internal data class TextLayer(
+    val id: Int, val text: String, val color: Int, val size: Float, val x: Float, val y: Float, val visible: Boolean = true
+)
+
+internal fun textPx(unit: Float, size: Float) = unit * (0.03f + 0.12f * size)
+
+private fun textPaint(unit: Float, t: TextLayer) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    textAlign = Paint.Align.CENTER
+    typeface = Typeface.DEFAULT_BOLD
+    textSize = textPx(unit, t.size)
+    color = t.color
+    setShadowLayer(unit * 0.006f, 0f, unit * 0.003f, 0x99000000.toInt()) // keeps light text readable on bright photos
+}
+
+/** Draws the visible texts into the box ([left], [top], [w], [h]). The same code draws the preview and the saved file. */
+internal fun drawTexts(canvas: Canvas, texts: List<TextLayer>, left: Float, top: Float, w: Float, h: Float) {
+    val unit = minOf(w, h)
+    for (t in texts) {
+        if (!t.visible || t.text.isBlank()) continue
+        val paint = textPaint(unit, t)
+        val lines = t.text.split('\n')
+        val lineHeight = paint.textSize * 1.15f
+        val metrics = paint.fontMetrics
+        var y = top + t.y * h - lineHeight * (lines.size - 1) / 2f - (metrics.ascent + metrics.descent) / 2f
+        for (line in lines) {
+            canvas.drawText(line, left + t.x * w, y, paint)
+            y += lineHeight
+        }
+    }
+}
+
+/** Where a text sits inside the box, for touch tests and the selection frame. */
+internal fun textBounds(t: TextLayer, left: Float, top: Float, w: Float, h: Float): RectF {
+    val unit = minOf(w, h)
+    val paint = textPaint(unit, t)
+    val lines = t.text.split('\n')
+    val width = lines.maxOf { paint.measureText(it) }.coerceAtLeast(paint.textSize)
+    val height = paint.textSize * 1.15f * lines.size
+    val cx = left + t.x * w
+    val cy = top + t.y * h
+    return RectF(cx - width / 2, cy - height / 2, cx + width / 2, cy + height / 2)
+}
+
 internal const val VignetteStart = 0.45f
 internal const val VignetteMaxAlpha = 0.85f
 
 /** Renders the result at the size of [source] and writes it to Pictures/JustAGallery. */
 internal suspend fun saveEdit(context: Context, source: Bitmap, state: EditState, png: Boolean, from: Uri) {
     val oriented = orient(applyMarks(source, state.marks), state.turns, state.flip)
-    val cropped = cropTo(straighten(oriented, state.straighten), state.crop)
+    val corrected = keystone(oriented, state.value(Adjustment.TiltH), state.value(Adjustment.TiltV))
+    val cropped = cropTo(straighten(corrected, state.straighten), state.crop)
     val detail = state.detail()
     val input = if (detail.isNeutral) cropped else {
         val w = cropped.width
@@ -345,6 +486,10 @@ internal suspend fun saveEdit(context: Context, source: Bitmap, state: EditState
         }
         canvas.drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), shade)
     }
+    val grain = state.value(Adjustment.Grain)
+    if (grain > 0f) drawGrain(canvas, 0f, 0f, out.width.toFloat(), out.height.toFloat(), grain,
+        maxOf(oriented.width, oriented.height) / GrainDivisor, true)
+    drawTexts(canvas, state.texts, 0f, 0f, out.width.toFloat(), out.height.toFloat())
 
     val values = ContentValues().apply {
         put("_display_name", "Edited_${System.currentTimeMillis()}.${if (png) "png" else "jpg"}")

@@ -44,8 +44,7 @@ fun originalUri(context: Context, uri: Uri): Uri =
 
 class MediaRepository(private val context: Context) {
     private val db = Room.databaseBuilder(context, GalleryDatabase::class.java, "gallery.db")
-        .addMigrations(MIGRATION_1_2)
-        .fallbackToDestructiveMigration()
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING).build()
     private val dao = db.dao()
     private val lock = Mutex()
@@ -64,7 +63,15 @@ class MediaRepository(private val context: Context) {
     /** Camera model per item, filled in quietly after each scan. */
     val cameras: StateFlow<Map<String, String>> = dao.metas().map { rows -> rows.associate { it.uri to it.camera } }
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+    /** Photos whose EXIF lens names the front camera. Feeds the Selfies filter, with no network and no extra scan. */
+    val frontShots: StateFlow<Set<String>> = dao.metas()
+        .map { rows -> rows.asSequence().filter { it.lens.contains("front", ignoreCase = true) }.map { it.uri }.toSet() }
+        .stateIn(scope, SharingStarted.Eagerly, emptySet())
     private val indexing = Mutex()
+
+    /** A one-off read straight from Room, for the home screen widget, which cannot wait on a flow. */
+    suspend fun allMedia(): List<Media> = withContext(Dispatchers.IO) { dao.snapshot() }
+    suspend fun favoriteUris(): Set<String> = withContext(Dispatchers.IO) { dao.favoriteUris().toSet() }
 
     /** Removes items from the cached list immediately, without waiting for the next scan. */
     suspend fun forget(uris: List<String>) = withContext(Dispatchers.IO) { uris.chunked(500).forEach { dao.delete(it) } }
@@ -125,19 +132,21 @@ class MediaRepository(private val context: Context) {
         if (indexing.tryLock()) scope.launch { try { indexCameras() } finally { indexing.unlock() } }
     }
 
-    /** Reads the camera model of photos not yet indexed, a small batch at a time, so search can find "Pixel 8". */
+    /** Reads the camera model and lens of photos not yet indexed, a small batch at a time, so search can find a camera. */
     private suspend fun indexCameras() {
         while (true) {
             val batch = dao.unindexed(200)
             if (batch.isEmpty()) return
             val rows = batch.map { uri ->
                 yield()
-                val model = runCatching {
+                val (model, lens) = runCatching {
                     context.contentResolver.openInputStream(Uri.parse(uri))?.use {
-                        android.media.ExifInterface(it).getAttribute(android.media.ExifInterface.TAG_MODEL)
+                        val exif = android.media.ExifInterface(it)
+                        exif.getAttribute(android.media.ExifInterface.TAG_MODEL).orEmpty().trim() to
+                            exif.getAttribute("LensModel").orEmpty().trim()
                     }
-                }.getOrNull().orEmpty().trim()
-                Meta(uri, model) // an empty model is stored too, so the file is not read again
+                }.getOrNull() ?: ("" to "")
+                Meta(uri, model, lens) // an empty model is stored too, so the file is not read again
             }
             dao.putMeta(rows)
         }

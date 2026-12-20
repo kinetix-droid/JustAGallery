@@ -7,6 +7,13 @@ import android.net.Uri
 import android.view.LayoutInflater
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -29,6 +36,8 @@ import com.justagallery.app.R
 import com.justagallery.app.data.Media
 import com.justagallery.app.data.Thumb
 import me.saket.telephoto.zoomable.coil.ZoomableAsyncImage
+import com.justagallery.app.ui.theme.Cobalt
+import com.justagallery.app.ui.theme.Danger
 
 /** Looks at deleted items before deciding: swipe between them, then restore or delete for good. */
 @Composable
@@ -52,12 +61,8 @@ fun BinViewer(items: List<Media>, start: Int, bin: Bin, onClose: () -> Unit) {
                 else -> AsyncImage(Thumb(m), null, Modifier.fillMaxSize())
             }
         }
-        Row(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(12.dp)) {
-            TactileButton({ bin.restore(listOf(current)) }, Modifier.weight(1f), tonal = true) { Text("Restore", maxLines = 1) }
-            TactileButton({ bin.delete(listOf(current)) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text("Delete permanently", maxLines = 1)
-            }
-        }
+        // Solid pills on the black canvas: always readable, whatever the photo
+        BinPillRow("Restore", { bin.restore(listOf(current)) }, { bin.delete(listOf(current)) }, Modifier.padding(16.dp))
     }
 }
 

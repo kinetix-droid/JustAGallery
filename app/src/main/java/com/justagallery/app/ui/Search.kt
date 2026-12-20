@@ -29,9 +29,12 @@ fun buildSearchIndex(items: List<Media>, cameras: Map<String, String>): SearchIn
     })
 }
 
+private fun wordsOf(query: String) =
+    query.trim().lowercase(Locale.ENGLISH).split(Regex("\\s+")).filter { it.isNotEmpty() }
+
 /** Every word typed must appear somewhere in the item's line, in any order ("oct 2026 dng"). */
 fun SearchIndex.find(query: String): List<Media> {
-    val words = query.trim().lowercase(Locale.ENGLISH).split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val words = wordsOf(query)
     if (words.isEmpty()) return emptyList()
     return entries.filter { (_, line) -> words.all { it in line } }.map { it.first }
 }

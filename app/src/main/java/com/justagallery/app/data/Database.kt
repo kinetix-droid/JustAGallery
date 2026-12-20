@@ -30,12 +30,33 @@ data class Media(
     @ColumnInfo(defaultValue = "0") val height: Int = 0,
 )
 
-/** Camera model read from EXIF in the background, kept apart so a MediaStore rescan never wipes it. */
+/**
+ * Camera model and lens read from EXIF in the background, kept apart so a MediaStore rescan never wipes them.
+ * The lens name is what tells a front-camera selfie from a back-camera shot.
+ */
 @Entity(tableName = "meta")
-data class Meta(@PrimaryKey val uri: String, val camera: String)
+data class Meta(@PrimaryKey val uri: String, val camera: String, @ColumnInfo(defaultValue = "''") val lens: String = "")
 
 @Entity(tableName = "favorites")
 data class Favorite(@PrimaryKey val uri: String)
+
+// Legacy v1.2 tables (OCR text and face groups). The features are gone in v2.0, but the entities stay declared so the
+// Room schema is byte-for-byte what v1.2 devices already have: upgrades open instantly and Vault / Favorites data is never touched.
+/** Retired in v2.0: no code reads or writes this table any more. */
+@Entity(tableName = "ocr")
+data class OcrRow(@PrimaryKey val uri: String, val text: String)
+
+/** Retired in v2.0 (see above). */
+@Entity(tableName = "people")
+data class Person(@PrimaryKey val id: Long, val name: String, val avatar: String)
+
+/** Retired in v2.0 (see above). */
+@Entity(tableName = "faces")
+data class FaceRow(@PrimaryKey val fkey: String, val uri: String, val personId: Long, val vec: String)
+
+/** Retired in v2.0 (see above). */
+@Entity(tableName = "faces_done")
+data class FaceDone(@PrimaryKey val uri: String)
 
 @Dao
 interface MediaDao {
@@ -51,6 +72,7 @@ interface MediaDao {
     @Query("DELETE FROM meta WHERE uri NOT IN (SELECT uri FROM media)") suspend fun pruneMeta()
 
     @Query("SELECT uri FROM favorites") fun favorites(): Flow<List<String>>
+    @Query("SELECT uri FROM favorites") suspend fun favoriteUris(): List<String>
     @Upsert suspend fun addFavorite(favorite: Favorite)
     @Delete suspend fun removeFavorite(favorite: Favorite)
 }
@@ -64,7 +86,28 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
-@Database(entities = [Media::class, Favorite::class, Meta::class], version = 2, exportSchema = false)
+/** v2 -> v3: the lens name. Camera rows are cleared so the background index reads them again, now with the lens. */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE meta ADD COLUMN lens TEXT NOT NULL DEFAULT ''")
+        db.execSQL("DELETE FROM meta")
+    }
+}
+
+/** v3 -> v4: adds the tables v1.2 introduced. Nothing existing is touched, so favorites and caches survive. Kept as is for upgrades. */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS ocr (uri TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(uri))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS people (id INTEGER NOT NULL, name TEXT NOT NULL, avatar TEXT NOT NULL, PRIMARY KEY(id))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS faces (fkey TEXT NOT NULL, uri TEXT NOT NULL, personId INTEGER NOT NULL, vec TEXT NOT NULL, PRIMARY KEY(fkey))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS faces_done (uri TEXT NOT NULL, PRIMARY KEY(uri))")
+    }
+}
+
+@Database(
+    entities = [Media::class, Favorite::class, Meta::class, OcrRow::class, Person::class, FaceRow::class, FaceDone::class],
+    version = 4, exportSchema = false
+)
 abstract class GalleryDatabase : RoomDatabase() {
     abstract fun dao(): MediaDao
 }

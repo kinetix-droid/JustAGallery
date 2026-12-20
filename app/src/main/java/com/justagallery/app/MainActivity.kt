@@ -1,6 +1,10 @@
 package com.justagallery.app
 
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
+import android.view.WindowManager
+import com.justagallery.app.ui.ScreenSecurity
+import com.justagallery.app.ui.theme.SurfaceStyle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -54,11 +58,11 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         // After the splash, match the window to the theme chosen in Settings (not only the system theme)
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val darkNow = when (Prefs.theme) { "light" -> false; "dark" -> true; else -> systemDark }
+        val darkNow = when (Prefs.theme) { "light" -> false; "oled", "dark" -> true; else -> systemDark }
         window.setBackgroundDrawable(ColorDrawable(when {
             darkNow && Prefs.oled -> 0xFF000000.toInt()
-            darkNow -> 0xFF0A0C10.toInt()
-            else -> 0xFFF2F4F8.toInt()
+            darkNow -> 0xFF111317.toInt()
+            else -> 0xFFF7F8FA.toInt()
         }))
         readIntent(intent)
         val model = ViewModelProvider(this)[GalleryViewModel::class.java]
@@ -68,10 +72,17 @@ class MainActivity : FragmentActivity() {
         setContent {
             val dark = when (Prefs.theme) {
                 "light" -> false
-                "dark" -> true
+                "dark", "oled" -> true
                 else -> isSystemInDarkTheme()
             }
-            JustAGalleryTheme(darkTheme = dark, dynamicColor = Prefs.dynamic, oled = Prefs.oled) {
+            // Vault and Guest Mode keep their pictures out of screenshots and the recent-apps thumbnail
+            val secure = ScreenSecurity.active
+            SideEffect {
+                if (secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            JustAGalleryTheme(darkTheme = dark, dynamicColor = Prefs.dynamic, oled = Prefs.oled,
+                surfaceStyle = SurfaceStyle.of(Prefs.glassStyle)) {
                 LayerHost {
                     if (!viewOnly) GalleryScreen(repo, model)
                     external?.let { shown ->

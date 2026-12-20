@@ -12,6 +12,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.height
@@ -42,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.dp
 import android.Manifest
 import android.content.ContextWrapper
@@ -94,6 +97,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.imageLoader
 import coil.memory.MemoryCache
+import com.justagallery.app.ui.theme.Cobalt
+import com.justagallery.app.ui.theme.LocalGlassConfig
+import com.justagallery.app.ui.theme.SurfaceStyle
 
 /** Height of the 3-button or gesture bar. Some Android 10 tablets report 0 to Compose, so the window is asked too. */
 @Suppress("DEPRECATION")
@@ -180,13 +186,18 @@ fun TactileChip(selected: Boolean, label: String, onClick: () -> Unit) {
 @Composable
 fun TactileButton(
     onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, tonal: Boolean = false,
-    contentPadding: PaddingValues = ButtonDefaults.ContentPadding, content: @Composable RowScope.() -> Unit
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding, colors: ButtonColors? = null,
+    content: @Composable RowScope.() -> Unit
 ) {
     val source = remember { MutableInteractionSource() }
     val shaped = modifier.heightIn(min = 48.dp).pressScale(source)
-    if (tonal) FilledTonalButton(onClick, shaped, enabled, shape = RoundedCornerShape(16.dp), contentPadding = contentPadding,
+    if (tonal) FilledTonalButton(onClick, shaped, enabled, shape = RoundedCornerShape(16.dp),
+        colors = colors ?: ButtonDefaults.filledTonalButtonColors(), contentPadding = contentPadding,
         interactionSource = source, content = content)
-    else Button(onClick, shaped, enabled, shape = RoundedCornerShape(16.dp), contentPadding = contentPadding,
+    else Button(onClick, shaped, enabled, shape = RoundedCornerShape(16.dp),
+        colors = colors ?: ButtonDefaults.buttonColors(containerColor = Cobalt, contentColor = Color.White,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant), contentPadding = contentPadding,
         interactionSource = source, content = content)
 }
 
@@ -333,12 +344,22 @@ fun rememberRemoveOriginals(
     }
 }
 
-/** The same high-contrast switch everywhere, in both themes. */
+/**
+ * The same high-contrast switch everywhere. Explicit colours, so an off switch never melts into a Dark or OLED card:
+ * white thumb on a sapphire track when on (champagne gold inside the Vault), a light thumb on a slate track with a
+ * visible border when off. Light mode keeps the sapphire "on" and uses a soft slate for "off".
+ */
 @Composable
-fun appSwitchColors() = SwitchDefaults.colors(
-    checkedThumbColor = MaterialTheme.colorScheme.onPrimary, checkedTrackColor = MaterialTheme.colorScheme.primary,
-    uncheckedThumbColor = MaterialTheme.colorScheme.outline, uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-    uncheckedBorderColor = MaterialTheme.colorScheme.outline)
+fun appSwitchColors(vault: Boolean = false): SwitchColors {
+    val dark = MaterialTheme.colorScheme.background.luminance() <= 0.5f
+    val on = if (vault) Color(0xFFD4AF37) else Cobalt
+    return if (dark) SwitchDefaults.colors(
+        checkedThumbColor = Color(0xFFFFFFFF), checkedTrackColor = on, checkedBorderColor = on,
+        uncheckedThumbColor = Color(0xFFCBD5E1), uncheckedTrackColor = Color(0xFF273244), uncheckedBorderColor = Color(0xFF64748B))
+    else SwitchDefaults.colors(
+        checkedThumbColor = Color(0xFFFFFFFF), checkedTrackColor = on, checkedBorderColor = on,
+        uncheckedThumbColor = Color(0xFF64748B), uncheckedTrackColor = Color(0xFFE1E7F1), uncheckedBorderColor = Color(0xFF94A3B8))
+}
 
 class BarAction(val icon: ImageVector, val label: String, val onClick: () -> Unit)
 
@@ -355,37 +376,44 @@ fun GlassDialog(
     val shape = RoundedCornerShape(24.dp)
     val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
     // Capped width: on tablets and in landscape a dialog should not stretch across the screen
-    AlertDialog(onDismissRequest, confirmButton,
+    AlertDialog(onDismissRequest, { GlassWindowBlur(); confirmButton() },
         modifier.springIn().widthIn(max = 420.dp).border(if (light) 1.dp else 0.8.dp,
             if (light) Brush.verticalGradient(listOf(Color.White, Color(0xFFCBD2E2)))
             else Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.07f))), shape),
         dismissButton, title = title, text = text, shape = shape,
-        containerColor = if (light) Color.White.copy(alpha = 0.96f) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f))
+        containerColor = when {
+            LocalGlassConfig.current.style == SurfaceStyle.Solid -> MaterialTheme.colorScheme.surfaceContainerHigh
+            light -> Color.White.copy(alpha = 0.96f)
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f)
+        })
 }
 
 /**
- * Floating glass dock of labelled icon buttons (the multi-select action bar). It sits above the system navigation
- * bar and never stretches wider than 560 dp, so it stays a pill on tablets too.
+ * Floating dock of labelled icon buttons (the multi-select action bar), drawn in the chosen Surface Style. It sits
+ * above the system navigation bar and never stretches wider than 560 dp, so it stays a pill on tablets too.
  */
 @Composable
-fun ActionBar(actions: List<BarAction>) {
+fun ActionBar(actions: List<BarAction>, vault: Boolean = false) {
+    val shape = RoundedCornerShape(24.dp)
     Box(Modifier.fillMaxWidth().riseIn().navBarSafe().padding(horizontal = 16.dp, vertical = 10.dp), Alignment.Center) {
-        LiquidGlassSurface(Modifier.widthIn(max = 560.dp).fillMaxWidth(), RoundedCornerShape(24.dp)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.SpaceEvenly) {
-                actions.forEach { action ->
-                    // Equal shares, so six actions still fit a narrow phone; 56 dp tall, well above the 48 dp minimum
-                    Column(Modifier.weight(1f).heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp)).tactile(onClick = action.onClick)
-                        .padding(horizontal = 2.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center) {
-                        Icon(action.icon, action.label)
-                        Text(action.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                    }
-                }
+        LiquidGlassSurface(Modifier.widthIn(max = 560.dp).fillMaxWidth(), shape, forceDark = vault) { ActionBarRow(actions) }
+    }
+}
+
+@Composable
+private fun ActionBarRow(actions: List<BarAction>) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.SpaceEvenly) {
+        actions.forEach { action ->
+            // Equal shares, so six actions still fit a narrow phone; 56 dp tall, well above the 48 dp minimum
+            Column(Modifier.weight(1f).heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp)).tactile(onClick = action.onClick)
+                .padding(horizontal = 2.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center) {
+                Icon(action.icon, action.label)
+                Text(action.label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
-
 
 /**
  * A centered Liquid Glass card in its own dialog window, 290-400 dp wide and exactly as tall as its content. Unlike
@@ -395,10 +423,96 @@ fun ActionBar(actions: List<BarAction>) {
 fun GlassSheetDialog(onDismissRequest: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp), Alignment.Center) {
+            GlassWindowBlur()
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
                 Column(modifier.springIn().widthIn(min = 290.dp, max = 400.dp).wrapContentHeight()
-                    .glass(RoundedCornerShape(24.dp)), content = content)
+                    .glass(RoundedCornerShape(24.dp), strong = true), content = content)
             }
+        }
+    }
+}
+
+/**
+ * Writes [bitmap] as a JPEG into Pictures/JustAGallery and lists it in the gallery. Android 10+ uses MediaStore;
+ * older versions write the file and ask the media scanner to list it (they need storage permission first).
+ * Returns the saved address, or throws.
+ */
+@Suppress("DEPRECATION")
+internal fun saveJpegToGallery(context: Context, bitmap: android.graphics.Bitmap, prefix: String, quality: Int = 95): Uri {
+    val name = "${prefix}_${System.currentTimeMillis()}.jpg"
+    if (Build.VERSION.SDK_INT >= 29) {
+        val resolver = context.contentResolver
+        val values = android.content.ContentValues().apply {
+            put("_display_name", name)
+            put("mime_type", "image/jpeg")
+            put("relative_path", "Pictures/JustAGallery")
+            put("is_pending", 1)
+        }
+        val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+        try {
+            checkNotNull(resolver.openOutputStream(uri)).use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, it)) }
+            resolver.update(uri, android.content.ContentValues().apply { put("is_pending", 0) }, null, null)
+        } catch (e: Throwable) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+        return uri
+    }
+    val folder = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_PICTURES), "JustAGallery")
+        .apply { mkdirs() }
+    val file = java.io.File(folder, name)
+    try {
+        file.outputStream().use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, it)) }
+    } catch (e: Throwable) {
+        file.delete()
+        throw e
+    }
+    android.media.MediaScannerConnection.scanFile(context, arrayOf(file.path), arrayOf("image/jpeg"), null)
+    return Uri.fromFile(file)
+}
+
+/**
+ * Runs an action that writes into the shared Pictures or Movies folders. Android 10+ needs no permission, older
+ * versions ask for storage access first and run the action once it is granted.
+ */
+@Composable
+internal fun rememberWriteGate(): (() -> Unit) -> Unit {
+    val context = LocalContext.current
+    var waiting by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        val action = waiting
+        waiting = null
+        if (ok) action?.invoke() else Toast.makeText(context, "Storage permission is needed to save", Toast.LENGTH_LONG).show()
+    }
+    return { action ->
+        if (Build.VERSION.SDK_INT >= 29 ||
+            androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED) action()
+        else { waiting = action; ask.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) }
+    }
+}
+
+/**
+ * A solid pill call-to-action: Save, Export, Restore, Delete Permanently. [color] is Electric Cobalt for every
+ * primary action and #EF4444 for destructive ones; the label and icon are always white. Disabled pills turn neutral.
+ */
+@Composable
+fun CtaPill(
+    label: String, modifier: Modifier = Modifier, color: Color = Cobalt, icon: ImageVector? = null,
+    enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit
+) {
+    val source = remember { MutableInteractionSource() }
+    val ink = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(modifier.heightIn(min = 44.dp).pressScale(source).clip(CircleShape)
+        .background(if (enabled) color else MaterialTheme.colorScheme.surfaceContainerHighest)
+        .clickable(source, LocalIndication.current, enabled = enabled && !busy, onClick = onClick)
+        .padding(horizontal = 18.dp), Arrangement.Center, Alignment.CenterVertically) {
+        if (busy) CircularProgressIndicator(Modifier.size(18.dp), Color.White, strokeWidth = 2.dp)
+        else {
+            if (icon != null) Icon(icon, null, Modifier.size(18.dp), tint = ink)
+            Text(label, Modifier.padding(start = if (icon != null) 6.dp else 0.dp), color = ink,
+                style = MaterialTheme.typography.labelLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

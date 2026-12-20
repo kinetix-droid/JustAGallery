@@ -5,6 +5,8 @@ import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -32,7 +34,7 @@ private val LightColors = lightColorScheme(
 private val DarkColors = darkColorScheme(
     primary = DarkPrimary, onPrimary = DarkOnPrimary,
     primaryContainer = DarkPrimaryContainer, onPrimaryContainer = DarkOnPrimaryContainer,
-    secondary = DarkSecondary, onSecondary = Color(0xFF003738),
+    secondary = DarkSecondary, onSecondary = Color(0xFF0B1F44),
     secondaryContainer = DarkSecondaryContainer, onSecondaryContainer = DarkOnSecondaryContainer,
     tertiary = Color(0xFFFFB3B0), onTertiary = Color(0xFF68000F),
     tertiaryContainer = DarkTertiaryContainer, onTertiaryContainer = DarkOnTertiaryContainer,
@@ -52,10 +54,11 @@ fun JustAGalleryTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
     oled: Boolean = false,
+    surfaceStyle: SurfaceStyle = SurfaceStyle.Frosted,
     content: @Composable () -> Unit
 ) {
     val neutral = if (darkTheme) DarkColors else LightColors
-    // Material You lends its accents only; canvas and cards stay Obsidian or Daylight
+    // Wallpaper colors lend their accents only; canvas and cards stay Obsidian or Daylight
     val base = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val context = LocalContext.current
         val d = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -75,11 +78,17 @@ fun JustAGalleryTheme(
             isAppearanceLightNavigationBars = !darkTheme
         }
     }
-    MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
+    val mode = if (!darkTheme) ThemeMode.Light else if (oled) ThemeMode.Oled else ThemeMode.Dark
+    val glass = remember(surfaceStyle, mode) { GlassConfig(surfaceStyle, mode) }
+    CompositionLocalProvider(LocalGlassConfig provides glass) {
+        MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
+    }
 }
 
 private fun ColorScheme.pureBlack() = copy(
-    background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color(0xFF0A0A0A), surfaceContainer = Color(0xFF111111),
-    surfaceContainerHigh = Color(0xFF1A1A1A), outlineVariant = Color(0xFF2A2A2A), surfaceContainerHighest = Color(0xFF242424)
+    background = OledBackground, surface = OledBackground, onBackground = OledOnBackground, onSurface = OledOnBackground,
+    surfaceContainerLowest = OledBackground, surfaceContainerLow = OledContainerLow, surfaceContainer = OledContainer,
+    surfaceContainerHigh = OledContainerHigh, surfaceContainerHighest = OledContainerHighest,
+    surfaceVariant = OledSurfaceVariant, onSurfaceVariant = OledOnSurfaceVariant,
+    outline = OledOutline, outlineVariant = OledOutlineVariant
 )

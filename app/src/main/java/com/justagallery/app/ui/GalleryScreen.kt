@@ -59,6 +59,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.*
 import coil.imageLoader
 import com.justagallery.app.data.*
+import com.justagallery.app.ui.theme.Cobalt
 import kotlinx.coroutines.*
 import java.text.SimpleDateFormat
 import java.util.*
@@ -75,11 +76,12 @@ private data class PageId(val tab: Int, val folder: String?, val searching: Bool
     val order get() = if (searching) 2 else tab
 }
 
-private class Grouped(val id: PageId?, val source: List<Media>, val groups: Map<String, List<Media>>)
+private class Grouped(val id: PageId?, val source: List<Media>, val groups: Map<String, List<Media>>, val bursts: BurstIndex = BurstIndex.None)
 
 /** Everything a page draws from the list, frozen together so a leaving page keeps its own picture. */
 private class Page(
-    val id: PageId, val shown: List<Media>, val groups: Map<String, List<Media>>, val chip: String, val search: String?
+    val id: PageId, val shown: List<Media>, val groups: Map<String, List<Media>>, val chip: String, val search: String?,
+    val bursts: BurstIndex = BurstIndex.None
 )
 
 @Composable
@@ -106,6 +108,18 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
     var binView by remember { mutableStateOf<Int?>(null) }
     var cleanup by remember { mutableStateOf(false) }
     var albumPick by remember { mutableStateOf<Set<String>?>(null) }
+    var collage by remember { mutableStateOf<List<Media>?>(null) }
+    var memoryOpen by remember { mutableStateOf<Int?>(null) }
+    var gifPick by remember { mutableStateOf<List<Media>?>(null) }
+    var statusesOpen by remember { mutableStateOf(false) }
+    var burstOpen by remember { mutableStateOf<BurstGroup?>(null) }
+    var binScanned by remember { mutableStateOf(false) }
+    var purged by remember { mutableStateOf(false) }
+    var fabMenu by remember { mutableStateOf(false) }
+    var toolsOpen by remember { mutableStateOf(false) }
+    var dayKey by remember { mutableIntStateOf(dayStamp()) } // changes at midnight, so memories follow the date
+    val savePdf = rememberPdfExporter()
+    val printPhotos = rememberPrinter()
     var bubble by remember { mutableStateOf<ScrubBubble?>(null) }
     val listView = Prefs.listView // read here so a change in Settings redraws this screen
     val photosList = Prefs.photosList
@@ -117,6 +131,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
     val gridState = when { query != null -> model.searchState; folder == null -> photoState; else -> folderState }
     val loaded by repo.loaded.collectAsStateWithLifecycle()
     val cameras by repo.cameras.collectAsStateWithLifecycle()
+    val frontShots by repo.frontShots.collectAsStateWithLifecycle()
     val selecting = selectMode || picked.isNotEmpty()
     fun clear() { picked = emptySet(); selectMode = false }
     fun openFolder(id: String) { folder = id }
@@ -143,11 +158,12 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
             repo.sync()
             if (Build.VERSION.SDK_INT >= 30 && repo.hasAccess())
                 trashed = withContext(Dispatchers.IO) { loadBin(context) }
+            binScanned = true
         }
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
     LaunchedEffect(Unit) { repo.missingPermissions().let { if (it.isNotEmpty()) ask.launch(it) } }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { delay(300); refresh() } }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { dayKey = dayStamp(); scope.launch { delay(300); refresh() } }
     val bin = rememberBin({ clear(); viewer = null; binView = null; refresh() }) { uris -> repo.forget(uris) }
     val rename = rememberRenamer { done ->
         clear()
@@ -187,8 +203,18 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
         }
     }
     val albums = remember(live) { live.groupBy { it.bucketId.toString() } }
+    // "On this day": today's month and day in earlier years, from the same list Photos shows (so never the Bin,
+    // excluded folders or the Vault)
+    val memories by produceState(emptyList<Memory>(), live, dayKey) {
+        value = withContext(Dispatchers.Default) { onThisDay(live) }
+    }
+    val showMemories = Prefs.memories && Prefs.memoriesDismissed != dayKey && memories.isNotEmpty()
     val binItems = remember(trashed, media, bin.hidden) {
         if (Build.VERSION.SDK_INT >= 30) trashed else media.filter { it.uri in bin.hidden }
+    }
+    // Bin items older than the retention setting are deleted once, when the app opens
+    LaunchedEffect(binScanned, loaded) {
+        if (binScanned && loaded && !purged) { purged = true; bin.purge(binItems) }
     }
     val search = query
     // Searching runs against a prebuilt index (name, folder, date, type, resolution, camera), off the main thread
@@ -196,7 +222,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
         value = if (search == null) null else withContext(Dispatchers.Default) { buildSearchIndex(live, cameras) }
     }
     val activeChip = if (Prefs.chips) chip else "All"
-    val shown = remember(live, albums, binItems, favorites, search, index, folder, tab, activeChip, Prefs.virtualAlbums) {
+    val shown = remember(live, albums, binItems, favorites, search, index, folder, tab, activeChip, Prefs.virtualAlbums, frontShots) {
         when {
             search != null -> index?.find(search).orEmpty()
             folder == "bin" -> binItems
@@ -207,6 +233,8 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
             }
             folder != null -> albums[folder].orEmpty()
             tab == 1 -> emptyList()
+            activeChip == "Selfies" -> live.filter { isSelfie(it, frontShots) }
+            activeChip == "Documents" -> live.filter { isDocument(it) }
             activeChip == "Screenshots" -> live.filter { it.bucketName.contains("screenshot", true) }
             activeChip == "Videos" -> live.filter { it.isVideo }
             activeChip == "Recently Added" -> {
@@ -219,7 +247,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
     }
     // Date sorts group by month in strict time order. Other sorts show one flat list.
     val pageId = PageId(tab, folder, search != null)
-    val grouped by produceState(Grouped(null, emptyList(), emptyMap()), pageId, shown, Prefs.sortMode, Prefs.groupMode) {
+    val grouped by produceState(Grouped(null, emptyList(), emptyMap()), pageId, shown, Prefs.sortMode, Prefs.groupMode, Prefs.groupBursts) {
         value = withContext(Dispatchers.Default) {
             val dated = { pattern: String ->
                 val format = SimpleDateFormat(pattern, Locale.getDefault())
@@ -234,7 +262,8 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                 Prefs.groupMode == "day" -> dated("EEE, d MMM yyyy")
                 else -> dated("MMMM yyyy")
             }
-            Grouped(pageId, shown, groups)
+            val bursts = if (Prefs.groupBursts && pageId.tab == 0 && pageId.folder == null && !pageId.searching) detectBursts(shown) else BurstIndex.None
+            Grouped(pageId, shown, groups, bursts)
         }
     }
     // The next page is only handed to the transition once its groups are ready, so it never slides in empty
@@ -242,7 +271,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
     val page = remember(pageId, shown, grouped, activeChip, search) {
         val ready = grouped.id == pageId && grouped.source == shown
         val held = lastPage[0]
-        if (ready || held == null) Page(pageId, shown, grouped.groups, activeChip, search).also { lastPage[0] = it }
+        if (ready || held == null) Page(pageId, shown, grouped.groups, activeChip, search, grouped.bursts).also { lastPage[0] = it }
         else held
     }
     val slots = remember {
@@ -317,9 +346,25 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
         offset = androidx.compose.ui.unit.IntOffset(0,
             with(androidx.compose.ui.platform.LocalDensity.current) { -110.dp.roundToPx() })) {
         Text("${if (Prefs.columns == 0) 4 else Prefs.columns} columns", Modifier.glass(CircleShape)
-            .padding(horizontal = 18.dp, vertical = 10.dp), style = MaterialTheme.typography.labelLarge)
+            .padding(horizontal = 18.dp, vertical = 10.dp), style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface)
     }
     val cells = if (photosList) GridCells.Fixed(1) else if (Prefs.columns == 0) GridCells.Adaptive(110.dp) else GridCells.Fixed(Prefs.columns)
+
+    val moreMenu: @Composable () -> Unit = {
+        MoreMenu(
+                            onSlideshow = { slides = (if (shown.isEmpty()) live else shown).filter { !it.isVideo } },
+                            onSettings = { settings = true },
+                            onBin = if (Prefs.showBinCard) null else ({ openBin() }),
+                            onHide = albums[folder]?.firstOrNull()?.let { first ->
+                                { Prefs.hide("${first.bucketId}|${first.bucketName}"); folder = null; Pill.show("Excluded '${first.bucketName}'") }
+                            },
+                            onSelect = { selectMode = true },
+                            hasItems = shown.isNotEmpty(),
+                            onViewType = { viewType = true },
+                            excludedToggle = tab == 1 && folder == null && search == null
+                        )
+    }
 
     BackHandler(selecting || search != null || folder != null || tab == 1) {
         when {
@@ -331,9 +376,12 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
     }
 
     Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (!selecting && folder == null && search == null) FloatingTopBar(
+                onSearch = { tab = 0; folder = null; clear(); query = "" }, menu = moreMenu)
+            else TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background),
                 navigationIcon = {
@@ -378,7 +426,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                             var overflow by remember { mutableStateOf(false) }
                             Box {
                                 Action(Icons.Default.MoreVert, "More") { overflow = true }
-                                DropdownMenu(overflow, { overflow = false }) {
+                                AppDropdownMenu(overflow, { overflow = false }) {
                                     fun close(then: () -> Unit) { overflow = false; then() }
                                     DropdownMenuItem({ Text("Rename") }, { close { rename(chosen) } }, enabled = chosen.isNotEmpty())
                                     if (Build.VERSION.SDK_INT >= 29) DropdownMenuItem({ Text("Copy to") },
@@ -387,6 +435,13 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                                         enabled = chosen.isNotEmpty())
                                     DropdownMenuItem({ Text("Add to album") }, { close { albumPick = picked } },
                                         enabled = picked.isNotEmpty())
+                                    val stills = chosen.count { !it.isVideo }
+                                    if (chosen.size in 2..9 && stills == chosen.size)
+                                        DropdownMenuItem({ Text("Create collage") }, { close { collage = chosen } })
+                                    if (chosen.size in 2..15 && stills == chosen.size)
+                                        DropdownMenuItem({ Text("Create GIF") }, { close { gifPick = chosen } })
+                                    DropdownMenuItem({ Text("Save as PDF") }, { close { savePdf(chosen) } }, enabled = stills > 0)
+                                    DropdownMenuItem({ Text("Print") }, { close { printPhotos(chosen) } }, enabled = stills > 0)
                                     if (folder?.startsWith("v:") == true) DropdownMenuItem({ Text("Remove from album") },
                                         { close { Prefs.removeFromAlbum(folder.orEmpty().removePrefix("v:"), picked); clear() } })
                                 }
@@ -394,23 +449,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                         }
                         FolderActions(chosen, live, folderMode, { folderMode = null }) { folderMode = null; clear(); refresh() }
                     } else if (folder != "bin") {
-                        if (folder == null && search == null) Action(Icons.Outlined.PhotoCamera, "Camera") {
-                            runCatching {
-                                context.startActivity(android.content.Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
-                            }.onFailure { Pill.show("No camera app found") }
-                        }
-                        MoreMenu(
-                            onSlideshow = { slides = (if (shown.isEmpty()) live else shown).filter { !it.isVideo } },
-                            onSettings = { settings = true },
-                            onBin = if (Prefs.showBinCard) null else ({ openBin() }),
-                            onHide = albums[folder]?.firstOrNull()?.let { first ->
-                                { Prefs.hide("${first.bucketId}|${first.bucketName}"); folder = null; Pill.show("Excluded '${first.bucketName}'") }
-                            },
-                            onSelect = { selectMode = true },
-                            hasItems = shown.isNotEmpty(),
-                            onViewType = { viewType = true },
-                            excludedToggle = tab == 1 && folder == null && search == null
-                        )
+                        moreMenu()
                         Action(if (search == null) Icons.Default.Search else Icons.Default.Close, "Search") {
                             query = if (search == null) "" else null
                         }
@@ -419,27 +458,11 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                             Text("Empty Bin", maxLines = 1)
                         }
-                        TextButton({ selectMode = true }) { Text("Select") }
+                        TextButton({ selectMode = true }) { Text("Select", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
             )
         },
-        bottomBar = {
-            AnimatedVisibility(selecting && chosen.isNotEmpty(), enter = EnterTransition.None,
-                exit = slideOutVertically(silk()) { it } + fadeOut(silk())) {
-              ActionBar(
-                if (folder == "bin") listOf(
-                    BarAction(Icons.Default.Refresh, "Restore") { bin.restore(chosen) },
-                    BarAction(Icons.Default.Delete, "Delete permanently") { bin.delete(chosen) }
-                ) else buildList {
-                    add(BarAction(Icons.Default.Share, "Share") { share(context, chosen) })
-                    if (Build.VERSION.SDK_INT >= 29)
-                        add(BarAction(Icons.AutoMirrored.Filled.DriveFileMove, "Move") { folderMode = true })
-                    add(BarAction(Icons.Default.Delete, "Bin") { bin.toBin(chosen) })
-                }.map { action -> BarAction(action.icon, action.label) { if (chosen.isNotEmpty()) action.onClick() } }
-              )
-            }
-        }
     ) { padding ->
         val pageContent: @Composable (Page) -> Unit = { current ->
         // These names shadow the live ones on purpose: a page only ever draws its own tab, folder and list
@@ -447,54 +470,56 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
         val folder = current.id.folder
         val search = current.search
         val shown = current.shown
-        val groups = current.groups
+        val burstOn = current.bursts.groups.isNotEmpty() && tab == 0 && folder == null && search == null &&
+            current.chip == "All" && !selecting
+        val groups = remember(current.groups, current.bursts, burstOn, Prefs.burstBest) {
+            if (burstOn) current.groups.mapValues { current.bursts.collapse(it.value) } else current.groups
+        }
+        val openItem: (Media) -> Unit = { m ->
+            val g = if (burstOn) current.bursts.groupOf(m.uri) else null
+            if (g != null) burstOpen = g else viewer = shown to shown.indexOf(m)
+        }
+        val burstNote: (Media) -> String? = { m -> if (burstOn) current.bursts.groupOf(m.uri)?.let { "Burst • ${it.items.size}" } else null }
         val gridState = when { current.id.searching -> model.searchState; folder == null -> model.photoState
             else -> model.folderState(folder) }
         val stagState = when { current.id.searching -> model.searchStaggered; folder == null -> model.photoStaggered
             else -> model.staggeredFolderState(folder) }
-        val timeline = remember(groups) {
-            var next = 0
+        // The memories row is the first item of the grid, so every month starts one place later
+        val memoriesOn = showMemories && tab == 0 && folder == null && search == null && current.chip == "All" && !selecting
+        val lead = if (memoriesOn) 1 else 0
+        val timeline = remember(groups, lead) {
+            var next = lead
             groups.map { (title, list) -> (next to title).also { next += 1 + list.size } }
         }
-        val timelineTotal = remember(groups) { groups.values.sumOf { it.size + 1 } }
+        val timelineTotal = remember(groups, lead) { groups.values.sumOf { it.size + 1 } + lead }
         Column(Modifier.fillMaxSize()) {
-            if (!repo.hasAccess()) TactileButton({ ask.launch(repo.missingPermissions()) }, Modifier.padding(horizontal = 16.dp), tonal = true) { Text("Allow access to photos") }
+            if (!repo.hasAccess()) TactileButton({ ask.launch(repo.missingPermissions()) }, Modifier.padding(horizontal = 16.dp), tonal = true) { Text("Allow access to photos", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (folder == "bin") BinRetentionBanner()
             val albumPage = tab == 1 && folder == null && search == null
             if (tab == 0 && folder == null && search == null && Prefs.chips) LazyRow(
                 contentPadding = PaddingValues(start = 16.dp, end = 28.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(listOf("All", "Screenshots", "Videos", "Recently Added", "Large files")) {
+                items(listOf("All", "Selfies", "Documents", "Screenshots", "Videos", "Recently Added", "Large files")) {
                     TactileChip(chip == it, it) { chip = it; clear(); scope.launch { photoState.scrollToItem(0); model.photoStaggered.scrollToItem(0) } }
                 }
             }
             if (albumPage) {
                 val favoriteCount = remember(live, favorites) { live.count { it.uri in favorites } }
-                // Two cards per row on phones, all four in one row on tablets
-                val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
-                val cards = buildList<@Composable (Modifier) -> Unit> {
-                    add { m -> QuickCard("Favorites", itemCount(favoriteCount), Icons.Default.Favorite, MaterialTheme.colorScheme.tertiaryContainer, m) { openFolder("fav") } }
-                    if (Prefs.showBinCard) add { m -> QuickCard("Bin", itemCount(binItems.size), Icons.Default.Delete, MaterialTheme.colorScheme.errorContainer, m) { clear(); openFolder("bin") } }
-                    if (Prefs.showVaultCard) add { m -> QuickCard("Private Vault", "PIN protected", Icons.Default.Lock, MaterialTheme.colorScheme.secondaryContainer, m, tag = true) { showVault = true } }
-                    add { m -> QuickCard("Cleanup", "Free up space", Icons.Default.CleaningServices, MaterialTheme.colorScheme.primaryContainer, m) { cleanup = true } }
-                }
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    cards.chunked(if (wide) 4 else 2).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { it(Modifier.weight(1f)) }
-                            if (row.size == 1) Spacer(Modifier.weight(1f)) // a lone card keeps half width
-                        }
-                    }
-                }
                 if (sortDialog) SortDialog { sortDialog = false }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Text("Albums", style = MaterialTheme.typography.titleMedium)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton({ albumPick = emptySet() }) { Text("New album") }
-                        AssistChip({ sortDialog = true }, { Text("${Prefs.sortLabel()} ↓↑") }, shape = CircleShape)
+                        TextButton({ albumPick = emptySet() }) { Text("New album", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        AssistChip({ sortDialog = true }, { Text("Sort: ${Prefs.sortLabel()}", maxLines = 1, overflow = TextOverflow.Ellipsis) }, shape = CircleShape)
                     }
                 }
-                AlbumsBody(albumList, listView, model.albumListState, albumState) { folderName = it.name; openFolder(it.id) }
+                AlbumsBody(albumList, listView, model.albumListState, albumState, footer = {
+                    UtilitiesList(favoriteCount, binItems.size, Prefs.showVaultCard, Prefs.showBinCard, Prefs.showWhatsApp,
+                        onFavorites = { openFolder("fav") }, onVault = { showVault = true },
+                        onBin = { clear(); openFolder("bin") }, onTools = { toolsOpen = true },
+                        onCleanup = { cleanup = true }, onStatuses = { statusesOpen = true })
+                }) { folderName = it.name; openFolder(it.id) }
             } else if (shown.isEmpty() && folder != null) {
                 when (folder) {
                     "bin" -> EmptyState(Icons.Outlined.DeleteOutline, "Bin is empty", "Deleted photos and videos wait here until you restore or remove them")
@@ -517,6 +542,9 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                     contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 100.dp),
                     verticalItemSpacing = 4.dp,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (memoriesOn) item(key = "memories", span = StaggeredGridItemSpan.FullLine, contentType = "memories") {
+                        MemoriesRow(memories, { memoryOpen = it }, { Prefs.dismissMemories(dayKey) })
+                    }
                     groups.forEach { (title, list) ->
                         item(key = title, span = StaggeredGridItemSpan.FullLine, contentType = "header") {
                             GroupHeader(title, list.size, selecting, list.all { it.uri in picked }) { on ->
@@ -527,8 +555,8 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                         items(list, key = { it.uri }, contentType = { it.isVideo }) { m ->
                             fun toggle() { picked = if (m.uri in picked) picked - m.uri else picked + m.uri }
                             MediaTile(m, m.uri in picked, selecting, false, onToggle = { toggle() },
-                                onClick = { if (selecting) toggle() else viewer = shown to shown.indexOf(m) },
-                                aspect = tileAspect(m))
+                                onClick = { if (selecting) toggle() else openItem(m) },
+                                aspect = tileAspect(m), badge = burstNote(m), favorite = m.uri in favorites)
                         }
                     }
                 }
@@ -540,6 +568,9 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                     contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = 100.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (memoriesOn) item(key = "memories", span = { GridItemSpan(maxLineSpan) }, contentType = "memories") {
+                        MemoriesRow(memories, { memoryOpen = it }, { Prefs.dismissMemories(dayKey) })
+                    }
                     groups.forEach { (title, list) ->
                         item(key = title, span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                             GroupHeader(title, list.size, selecting, list.all { it.uri in picked }) { on ->
@@ -549,8 +580,9 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                         }
                         items(list, key = { it.uri }, contentType = { it.isVideo }) { m ->
                             fun toggle() { picked = if (m.uri in picked) picked - m.uri else picked + m.uri }
-                            MediaTile(m, m.uri in picked, selecting, photosList, onToggle = { toggle() }) {
-                                if (selecting) toggle() else viewer = shown to shown.indexOf(m)
+                            MediaTile(m, m.uri in picked, selecting, photosList, onToggle = { toggle() },
+                                badge = burstNote(m), favorite = m.uri in favorites) {
+                                if (selecting) toggle() else openItem(m)
                             }
                         }
                     }
@@ -588,13 +620,50 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
         }
         }
     }
+    }
+    // The selection dock floats over the grid as a sibling of it, so Liquid Glass can see what is behind
+    Box(Modifier.align(Alignment.BottomCenter)) {
+            AnimatedVisibility(selecting && chosen.isNotEmpty(), enter = EnterTransition.None,
+                exit = slideOutVertically(silk()) { it } + fadeOut(silk())) {
+              if (folder == "bin") BinActionPills(chosen.size, { if (chosen.isNotEmpty()) bin.restore(chosen) },
+                  { if (chosen.isNotEmpty()) bin.delete(chosen) })
+              else ActionBar(buildList {
+                    add(BarAction(Icons.Default.Share, "Share") { share(context, chosen) })
+                    if (Build.VERSION.SDK_INT >= 29)
+                        add(BarAction(Icons.AutoMirrored.Filled.DriveFileMove, "Move") { folderMode = true })
+                    if (chosen.size in 2..9 && chosen.all { !it.isVideo })
+                        add(BarAction(Icons.Default.Dashboard, "Collage") { collage = chosen })
+                    add(BarAction(Icons.Default.Delete, "Bin") { bin.toBin(chosen) })
+                }.map { action -> BarAction(action.icon, action.label) { if (chosen.isNotEmpty()) action.onClick() } })
+            }
+    }
     AnimatedVisibility(!selecting && folder == null,
         Modifier.align(Alignment.BottomCenter).navBarSafe().padding(bottom = 12.dp),
         enter = EnterTransition.None, exit = slideOutVertically(silk()) { it } + fadeOut(silk())) {
-        GlassNavPill(selected = if (search != null) 2 else tab, modifier = Modifier) { index ->
-            when (index) {
-                2 -> { tab = 0; folder = null; clear(); query = "" }
-                else -> { tab = index; folder = null; query = null; clear() }
+        Row(Modifier.riseIn(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            GlassNavPill(selected = if (search != null) 2 else tab) { index ->
+                when (index) {
+                    2 -> { tab = 0; folder = null; clear(); query = "" }
+                    else -> { tab = index; folder = null; query = null; clear() }
+                }
+            }
+            Box {
+                Box(Modifier.size(56.dp).clip(CircleShape).background(Cobalt)
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape).tactile { fabMenu = true }, Alignment.Center) {
+                    Icon(Icons.Default.Add, "Create", Modifier.size(28.dp), tint = Color.White)
+                }
+                AppDropdownMenu(fabMenu, { fabMenu = false }) {
+                    DropdownMenuItem({ Text("Take photo") }, {
+                        fabMenu = false
+                        runCatching {
+                            context.startActivity(android.content.Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+                        }.onFailure { Pill.show("No camera app found") }
+                    }, leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) })
+                    DropdownMenuItem({ Text("New album") }, { fabMenu = false; albumPick = emptySet() },
+                        leadingIcon = { Icon(Icons.Default.CreateNewFolder, null) })
+                    DropdownMenuItem({ Text("Select photos") }, { fabMenu = false; tab = 0; query = null; selectMode = true },
+                        leadingIcon = { Icon(Icons.Default.CheckCircle, null) })
+                }
             }
         }
     }
@@ -614,28 +683,54 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
             { if (albumsPage) Prefs.chooseList(it) else Prefs.choosePhotosList(it) }) { viewType = false }
     }
     albumPick?.let { uris -> AlbumPicker(uris, { albumPick = null }) { albumPick = null; clear() } }
+    collage?.let { items -> CollageStudio(items, { collage = null }) { collage = null; clear(); refresh() } }
+    memoryOpen?.let { start -> MemoriesViewer(memories, start) { memoryOpen = null } }
+    gifPick?.let { items -> GifDialog(items, { gifPick = null }) { gifPick = null; clear(); refresh() } }
+    if (statusesOpen) WhatsAppStatusScreen { statusesOpen = false }
+    burstOpen?.let { g -> BurstScreen(g, { index -> burstOpen = null; viewer = g.items to index }) { burstOpen = null } }
+    if (toolsOpen) ToolsDialog({ toolsOpen = false }) { kind ->
+        toolsOpen = false; tab = 0; folder = null; query = null; clear(); selectMode = true
+        Pill.show(if (kind == "gif") "Pick 2–15 photos, then ⋮ › Create GIF" else "Pick 2–9 photos, then tap Collage")
+    }
     }
 }
 
-/** Floating Liquid Glass pill: Photos | Albums | Search. It floats up on the flagship spring and every item bounces. */
+/** The floating search pill at the top of Photos and Albums: tap it to search, the menu sits inside it at the right. */
 @Composable
-private fun GlassNavPill(selected: Int, modifier: Modifier, onPick: (Int) -> Unit) {
+private fun FloatingTopBar(onSearch: () -> Unit, menu: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), Alignment.Center) {
+        Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().height(52.dp).glass(CircleShape),
+            verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).tactile(onClick = onSearch).padding(start = 16.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Search, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Search photos, albums...", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            menu()
+            Spacer(Modifier.width(4.dp))
+        }
+    }
+}
+
+/** Floating capsule: Photos | Albums | Search. The active tab is solid Electric Cobalt with a white icon and label. */
+@Composable
+private fun GlassNavPill(selected: Int, onPick: (Int) -> Unit) {
     val items = listOf("Photos" to Icons.Default.Home, "Albums" to Icons.Default.Menu, "Search" to Icons.Default.Search)
-    LiquidGlassSurface(modifier.riseIn(), CircleShape) {
+    LiquidGlassSurface(Modifier, CircleShape) {
         Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             items.forEachIndexed { i, (label, icon) ->
                 val on = selected == i
                 val source = remember { MutableInteractionSource() }
-                val tint by animateColorAsState(if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                val tint by animateColorAsState(if (on) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                     flagshipSpring(), label = "navTint")
-                val fill by animateColorAsState(MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (on) 0.88f else 0f),
-                    flagshipSpring(), label = "navFill")
-                Row(Modifier.pressScale(source).clip(CircleShape).background(fill)
+                val fill by animateColorAsState(if (on) Cobalt else Color.Transparent, flagshipSpring(), label = "navFill")
+                Column(Modifier.pressScale(source).clip(CircleShape).background(fill)
                     .clickable(source, LocalIndication.current) { onPick(i) }
-                    .heightIn(min = 48.dp).padding(horizontal = 18.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(icon, null, Modifier.size(20.dp), tint = tint)
-                    Text(label, style = MaterialTheme.typography.labelLarge, color = tint, maxLines = 1)
+                    .width(72.dp).heightIn(min = 52.dp).padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Icon(icon, null, Modifier.size(22.dp), tint = tint)
+                    Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
                 }
             }
         }
@@ -648,6 +743,9 @@ private fun emptyFor(chip: String, search: String?): Triple<ImageVector, String,
         "Try a name, folder, month like Oct 2026, file type like .dng, camera or resolution")
     search != null -> Triple(Icons.Default.Search, "No results for \"${search.trim()}\"",
         "Check the spelling, or try a month, folder or file type")
+    chip == "Selfies" -> Triple(Icons.Default.Face, "No selfies found", "Front-camera photos appear here")
+    chip == "Documents" -> Triple(Icons.Default.Description, "No documents found",
+        "Scans, receipts and page photos appear here")
     chip == "Large files" -> Triple(Icons.Default.Storage, "No large files",
         "Photos and videos of 50 MB or more appear here")
     chip == "Videos" -> Triple(Icons.Default.Videocam, "No videos yet", "Videos on this device appear here")
@@ -685,32 +783,5 @@ private fun GroupHeader(title: String, count: Int, selecting: Boolean, allPicked
             .border(0.8.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
             .padding(horizontal = 11.dp, vertical = 3.dp),
             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun QuickCard(
-    title: String, subtitle: String, icon: ImageVector, badge: Color, modifier: Modifier, tag: Boolean = false,
-    onClick: () -> Unit
-) {
-    val source = remember { MutableInteractionSource() }
-    Card(onClick, modifier.height(60.dp).pressScale(source), shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), interactionSource = source) {
-        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(36.dp).clip(CircleShape).background(badge), Alignment.Center) {
-                Icon(icon, null, Modifier.size(19.dp))
-            }
-            Column(Modifier.padding(start = 10.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (tag) Text(subtitle, Modifier.padding(top = 2.dp).clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f))
-                    .padding(horizontal = 8.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer, maxLines = 1)
-                else Text(subtitle, style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-            }
-        }
     }
 }

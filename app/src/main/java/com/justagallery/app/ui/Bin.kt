@@ -4,8 +4,11 @@ package com.justagallery.app.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.os.Build
 import android.provider.MediaStore
 import android.text.format.Formatter
@@ -13,6 +16,16 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
+import com.justagallery.app.ui.theme.Cobalt
+import com.justagallery.app.ui.theme.Danger
+import androidx.compose.ui.Alignment
+import com.justagallery.app.data.Prefs
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,8 +47,88 @@ class Bin(
     val restore: (List<Media>) -> Unit,
     val delete: (List<Media>) -> Unit,
     /** Permanently deletes everything in the Bin after one confirmation. */
-    val empty: (List<Media>) -> Unit
+    val empty: (List<Media>) -> Unit,
+    /** Deletes what has outlived the Bin retention setting. Called once when the app opens. */
+    val purge: (List<Media>) -> Unit
 )
+
+/** When each item went into the Bin, kept by the app so the 15, 30 and 90 day settings can be honoured. */
+internal object BinClock {
+    private const val DAY = 86_400_000L
+    private fun prefs(c: Context) = c.getSharedPreferences("bin", Context.MODE_PRIVATE)
+
+    fun stamp(c: Context, uris: Collection<String>) {
+        val now = System.currentTimeMillis()
+        val e = prefs(c).edit()
+        uris.forEach { e.putLong("t:$it", now) }
+        e.apply()
+    }
+
+    fun forget(c: Context, uris: Collection<String>) {
+        val e = prefs(c).edit()
+        uris.forEach { e.remove("t:$it") }
+        e.apply()
+    }
+
+    fun trashedAt(c: Context, uri: String): Long = prefs(c).getLong("t:$uri", 0L)
+
+    /** Android 11+: items put in the Bin by other apps carry only their expiry (30 days out), so the entry time is worked back. */
+    fun systemTimes(c: Context): Map<String, Long> {
+        if (Build.VERSION.SDK_INT < 30) return emptyMap()
+        val out = HashMap<String, Long>()
+        runCatching {
+            val extras = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_ONLY) }
+            c.contentResolver.query(MediaStore.Files.getContentUri("external"),
+                arrayOf("_id", "media_type", "date_expires", "date_modified"), extras, null)?.use { q ->
+                while (q.moveToNext()) {
+                    val collection = if (q.getInt(1) == 3) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    val expires = q.getLong(2)
+                    out[ContentUris.withAppendedId(collection, q.getLong(0)).toString()] =
+                        if (expires > 0) expires * 1000 - 30 * DAY else q.getLong(3) * 1000
+                }
+            }
+        }
+        return out
+    }
+
+    /** Android keeps its own Bin items 30 days. For a longer setting, push the expiry out where the app is allowed to. */
+    fun extend(c: Context, uris: Collection<String>) {
+        if (Build.VERSION.SDK_INT < 30) return
+        val extras = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
+        val expiry = System.currentTimeMillis() / 1000 + 30 * 86_400L
+        uris.forEach {
+            runCatching { c.contentResolver.update(Uri.parse(it), ContentValues().apply { put("date_expires", expiry) }, extras) }
+        }
+    }
+
+    /** Deletes without asking when Android lets this app (items it owns); false when a confirmation is needed. */
+    fun deleteQuietly(c: Context, uri: String): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= 30) c.contentResolver.delete(Uri.parse(uri),
+            Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }) > 0
+        else c.contentResolver.delete(Uri.parse(uri), null, null) > 0
+    }.getOrDefault(false)
+}
+
+/** The line at the top of the Bin that says how long things are kept. */
+@Composable
+internal fun BinRetentionBanner() {
+    val days = Prefs.binDays
+    val modern = Build.VERSION.SDK_INT >= 30
+    val text = if (days == 0) {
+        "Auto-delete is off. Items stay in the Bin until you delete them." +
+            if (modern) " Items other apps put here may still be removed by Android after about 30 days." else ""
+    } else {
+        "Items are deleted automatically after $days days in the Bin." +
+            if (modern && days > 30) " Items other apps put here may be removed sooner, after about 30 days." else ""
+    }
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Schedule, null, Modifier.size(18.dp))
+            Text(text, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
 
 private enum class Ask { BIN, RESTORE, DELETE, EMPTY }
 
@@ -51,8 +144,18 @@ fun rememberBin(onDone: () -> Unit, onDeleted: suspend (List<String>) -> Unit): 
     var hidden by remember { mutableStateOf(prefs.getStringSet("uris", emptySet())!!.toSet()) }
     var asked by remember { mutableStateOf<Pair<Ask, List<Media>>?>(null) }
     var deleting by remember { mutableStateOf(emptyList<Media>()) }
-    val system = systemRequest(onDone)
+    var pendingTrash by remember { mutableStateOf(emptyList<String>()) }
+    var expiredAsk by remember { mutableStateOf(emptyList<Media>()) }
     val modern = Build.VERSION.SDK_INT >= 30
+    val system = systemRequest {
+        val trashed = pendingTrash
+        if (trashed.isNotEmpty()) {
+            pendingTrash = emptyList()
+            BinClock.stamp(context, trashed)
+            if (modern && (Prefs.binDays > 30 || Prefs.binDays == 0)) scope.launch(Dispatchers.IO) { BinClock.extend(context, trashed) }
+        }
+        onDone()
+    }
 
     fun save(value: Set<String>) {
         hidden = value
@@ -63,6 +166,7 @@ fun rememberBin(onDone: () -> Unit, onDeleted: suspend (List<String>) -> Unit): 
     // Android 11+: the system confirms the permanent delete
     val deleteRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) scope.launch {
+            BinClock.forget(context, deleting.map { it.uri })
             onDeleted(deleting.map { it.uri })
             onDone()
         }
@@ -77,6 +181,7 @@ fun rememberBin(onDone: () -> Unit, onDeleted: suspend (List<String>) -> Unit): 
             }
             if (gone.size < deleting.size) Toast.makeText(context, "Some files could not be deleted", Toast.LENGTH_LONG).show()
             // Drop them from the gallery list first, then from the Bin list, so they never flash back into Photos
+            BinClock.forget(context, gone.map { it.uri })
             onDeleted(gone.map { it.uri })
             save(hidden - gone.map { it.uri }.toSet())
             onDone()
@@ -86,11 +191,13 @@ fun rememberBin(onDone: () -> Unit, onDeleted: suspend (List<String>) -> Unit): 
     fun run(ask: Ask, items: List<Media>) {
         when (ask) {
             Ask.BIN ->
-                if (modern) system(MediaStore.createTrashRequest(context.contentResolver, uris(items), true))
-                else { save(hidden + items.map { it.uri }); onDone() }
-            Ask.RESTORE ->
+                if (modern) { pendingTrash = items.map { it.uri }; system(MediaStore.createTrashRequest(context.contentResolver, uris(items), true)) }
+                else { BinClock.stamp(context, items.map { it.uri }); save(hidden + items.map { it.uri }); onDone() }
+            Ask.RESTORE -> {
+                BinClock.forget(context, items.map { it.uri })
                 if (modern) system(MediaStore.createTrashRequest(context.contentResolver, uris(items), false))
                 else { save(hidden - items.map { it.uri }.toSet()); onDone() }
+            }
             Ask.DELETE, Ask.EMPTY -> {
                 deleting = items
                 if (modern) deleteRequest.launch(IntentSenderRequest.Builder(
@@ -116,8 +223,8 @@ fun rememberBin(onDone: () -> Unit, onDeleted: suspend (List<String>) -> Unit): 
             },
             text = {
                 Text(when (ask) {
-                    Ask.BIN -> (if (modern) "Android deletes Bin items automatically after about 30 days."
-                        else "On this Android version, items stay in the Bin until you delete them.") +
+                    Ask.BIN -> (if (Prefs.binDays == 0) "Auto-delete is off, so items stay in the Bin until you delete them."
+                        else "Items are deleted automatically after ${Prefs.binDays} days in the Bin.") +
                         (if (total > 25_000_000) "\n\nThis includes large files." else "")
                     Ask.RESTORE -> "They will appear in Photos again."
                     Ask.DELETE -> if (items.size == 1) "This item ($size) cannot be recovered from the Bin."
@@ -139,12 +246,52 @@ fun rememberBin(onDone: () -> Unit, onDeleted: suspend (List<String>) -> Unit): 
         )
     } }
 
+    expiredAsk.takeIf { it.isNotEmpty() }?.let { items ->
+        GlassDialog(
+            onDismissRequest = { expiredAsk = emptyList() },
+            title = { Text("Delete old Bin items?") },
+            text = { Text("${itemCount(items.size)} in the Bin ${if (items.size == 1) "has" else "have"} been there longer than " +
+                "${Prefs.binDays} days. Android needs your OK to delete them for good.") },
+            confirmButton = {
+                TextButton({ expiredAsk = emptyList(); run(Ask.DELETE, items) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete") }
+            },
+            dismissButton = { TextButton({ expiredAsk = emptyList() }) { Text("Keep for now") } }
+        )
+    }
+
     return Bin(
         hidden = if (modern) emptySet() else hidden,
         toBin = { asked = Ask.BIN to it },
         restore = { asked = Ask.RESTORE to it },
         delete = { asked = Ask.DELETE to it },
-        empty = { if (it.isNotEmpty()) asked = Ask.EMPTY to it }
+        empty = { if (it.isNotEmpty()) asked = Ask.EMPTY to it },
+        purge = { items ->
+            val days = Prefs.binDays
+            if (items.isNotEmpty()) scope.launch {
+                val old = withContext(Dispatchers.IO) {
+                    if (modern && (days > 30 || days == 0)) BinClock.extend(context, items.map { it.uri })
+                    if (days == 0) emptyList() else {
+                        val system = BinClock.systemTimes(context)
+                        val now = System.currentTimeMillis()
+                        items.filter { m ->
+                            val at = BinClock.trashedAt(context, m.uri).takeIf { it > 0 } ?: system[m.uri]
+                            at != null && now - at > days * 86_400_000L
+                        }
+                    }
+                }
+                if (old.isNotEmpty()) {
+                    val (gone, left) = withContext(Dispatchers.IO) { old.partition { BinClock.deleteQuietly(context, it.uri) } }
+                    if (gone.isNotEmpty()) {
+                        BinClock.forget(context, gone.map { it.uri })
+                        onDeleted(gone.map { it.uri })
+                        save(hidden - gone.map { it.uri }.toSet())
+                        onDone()
+                    }
+                    if (left.isNotEmpty()) expiredAsk = left
+                }
+            }
+        }
     )
 }
 
@@ -163,4 +310,25 @@ internal fun BinGrid(
             }
         }
     }
+}
+
+/** Restore and Delete Permanently side by side, or stacked on a narrow phone so neither label is ever cut off. */
+@Composable
+internal fun BinPillRow(restoreLabel: String, onRestore: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        if (maxWidth >= 400.dp) androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+            CtaPill(restoreLabel, Modifier.weight(1f).height(52.dp), Cobalt, Icons.Default.Refresh, onClick = onRestore)
+            CtaPill("Delete Permanently", Modifier.weight(1f).height(52.dp), Danger, Icons.Default.Delete, onClick = onDelete)
+        } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CtaPill(restoreLabel, Modifier.fillMaxWidth().height(48.dp), Cobalt, Icons.Default.Refresh, onClick = onRestore)
+            CtaPill("Delete Permanently", Modifier.fillMaxWidth().height(48.dp), Danger, Icons.Default.Delete, onClick = onDelete)
+        }
+    }
+}
+
+/** Bin selection dock: a solid cobalt Restore (N) pill and a solid red Delete Permanently pill. */
+@Composable
+internal fun BinActionPills(count: Int, onRestore: () -> Unit, onDelete: () -> Unit) {
+    BinPillRow("Restore ($count)", onRestore, onDelete,
+        Modifier.riseIn().navBarSafe().padding(horizontal = 16.dp, vertical = 10.dp))
 }

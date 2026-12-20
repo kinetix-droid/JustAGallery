@@ -15,11 +15,12 @@ internal data class EditState(
     val filter: Int = 0,
     val marks: List<Mark> = emptyList(),
     val values: List<Float> = List(Adjustment.entries.size) { 0f },
-    val straighten: Float = 0f // degrees, clockwise as seen on screen
+    val straighten: Float = 0f, // degrees, clockwise as seen on screen
+    val texts: List<TextLayer> = emptyList()
 ) {
     fun value(a: Adjustment) = values[a.ordinal]
     fun detail() = Detail(value(Adjustment.Highlights), value(Adjustment.Shadows), value(Adjustment.Sharpness),
-        value(Adjustment.Blacks), value(Adjustment.Whites), value(Adjustment.Midtones))
+        value(Adjustment.Blacks), value(Adjustment.Whites), value(Adjustment.Midtones), value(Adjustment.Vibrance))
 }
 
 /**
@@ -35,6 +36,12 @@ internal class EditorModel {
     var filter by mutableIntStateOf(0)
     var marks by mutableStateOf(emptyList<Mark>())
     var straighten by mutableFloatStateOf(0f)
+    var texts by mutableStateOf(emptyList<TextLayer>())
+    /** Index in [texts] of the text being moved or restyled, or -1. */
+    var selectedText by mutableIntStateOf(-1)
+    var textColor by mutableStateOf(Color.White)
+    var textSize by mutableFloatStateOf(0.4f)
+    private var nextTextId = 1
     private val values = List(Adjustment.entries.size) { mutableFloatStateOf(0f) }
 
     // Brush settings are not part of the photo, so they are not in the history
@@ -53,7 +60,7 @@ internal class EditorModel {
     fun value(a: Adjustment) = values[a.ordinal].floatValue
     fun set(a: Adjustment, v: Float) { values[a.ordinal].floatValue = v }
 
-    fun snapshot() = EditState(turns, flip, aspect, crop, filter, marks, values.map { it.floatValue }, straighten)
+    fun snapshot() = EditState(turns, flip, aspect, crop, filter, marks, values.map { it.floatValue }, straighten, texts)
 
     // An aspect choice that did not move the crop box changes nothing in the saved picture
     val hasChanges by derivedStateOf { snapshot().copy(aspect = "Original") != EditState() }
@@ -85,6 +92,7 @@ internal class EditorModel {
     private fun show(s: EditState) {
         last = s
         turns = s.turns; flip = s.flip; aspect = s.aspect; crop = s.crop; filter = s.filter; marks = s.marks; straighten = s.straighten
+        texts = s.texts; if (selectedText !in texts.indices) selectedText = -1
         s.values.forEachIndexed { i, v -> values[i].floatValue = v }
     }
 
@@ -102,8 +110,29 @@ internal class EditorModel {
         val r = crop
         flip = !flip
         straighten = 0f - straighten // a mirrored tilt leans the other way
+        set(Adjustment.TiltH, 0f - value(Adjustment.TiltH))
         crop = Rect(1f - r.right, r.top, 1f - r.left, r.bottom)
         commit()
+    }
+
+    fun addText(text: String) {
+        texts = texts + TextLayer(nextTextId++, text, textColor.toArgb(), textSize, 0.5f, 0.5f)
+        selectedText = texts.lastIndex
+        commit()
+    }
+
+    fun editSelectedText(text: String) {
+        val i = selectedText
+        if (i !in texts.indices) return
+        texts = texts.toMutableList().also { it[i] = it[i].copy(text = text) }
+        commit()
+    }
+
+    /** Colour and size of the chosen text follow the swatches and slider; the next text starts from them too. */
+    fun styleSelectedText() {
+        val i = selectedText
+        if (i !in texts.indices) return
+        texts = texts.toMutableList().also { it[i] = it[i].copy(color = textColor.toArgb(), size = textSize) }
     }
 
     fun addMark(points: List<Offset>) {

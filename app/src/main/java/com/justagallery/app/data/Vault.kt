@@ -109,7 +109,10 @@ object Vault {
         } else {
             val fresh = randomBytes(32)
             val cipher = keystoreCipher(Cipher.ENCRYPT_MODE, null)
-            file.writeBytes(cipher.iv + cipher.doFinal(fresh))
+            // Written to a temporary file and renamed, so a crash half way never leaves a broken key that locks the Vault for good
+            val tmp = File(dir(c), "dk.tmp")
+            tmp.writeBytes(cipher.iv + cipher.doFinal(fresh))
+            check(tmp.renameTo(file))
             fresh
         }
         return SecretKeySpec(bytes, "AES").also { cachedKey = it }
@@ -155,11 +158,13 @@ object Vault {
         val salt = hex(randomBytes(16))
         val meta = runCatching { readMeta(c) }.getOrDefault(JSONObject())
         meta.put("salt", salt).put("hash", pinHash(pin, salt)).put("len", pin.length).put("fails", 0).put("lockFor", 0L)
+        meta.remove("decoyHash") // a decoy PIN must match the length of the real one, so a new PIN clears it
+        meta.remove("decoySalt")
         if (!meta.has("items")) meta.put("items", JSONArray())
         writeMeta(c, meta)
     }
 
-    /** 0 = correct, -1 = wrong, above 0 = locked for that many seconds. */
+    /** 0 = correct, -1 = wrong, -2 = the decoy PIN (show an empty Vault), -3 = wiped after too many wrong PINs, above 0 = locked for that many seconds. */
     @Synchronized
     fun checkPin(c: Context, pin: String): Int {
         val meta = readMeta(c)
@@ -180,11 +185,85 @@ object Vault {
             writeMeta(c, meta.put("fails", 0).put("lockFor", 0L))
             return 0
         }
+        if (meta.has("decoyHash") && pinHash(pin, meta.optString("decoySalt")) == meta.optString("decoyHash")) {
+            writeMeta(c, meta.put("fails", 0).put("lockFor", 0L))
+            return -2
+        }
         val fails = meta.optInt("fails") + 1
         meta.put("fails", fails)
+        if (meta.optBoolean("wipe") && fails >= 10) {
+            reset(c) // self-destruct: the files and the Keystore key are gone
+            return -3
+        }
         if (fails >= 5) meta.put("lockAt", now).put("lockFor", 30_000L * (fails - 4))
         writeMeta(c, meta)
         return -1
+    }
+
+    // ---- v1.2: decoy PIN, self-destruct, backup status ----
+    class Security(val decoy: Boolean, val wipe: Boolean, val backupAt: Long, val backupCount: Int, val fails: Int)
+
+    @Synchronized
+    fun security(c: Context): Security = runCatching {
+        val m = readMeta(c)
+        Security(m.has("decoyHash"), m.optBoolean("wipe"), m.optLong("backupAt"), m.optInt("backupCount"), m.optInt("fails"))
+    }.getOrDefault(Security(false, false, 0L, 0, 0))
+
+    @Synchronized
+    fun setWipe(c: Context, on: Boolean) { writeMeta(c, readMeta(c).put("wipe", on)) }
+
+    /** Sets (or with null removes) the decoy PIN. It must be as long as the real PIN and different from it. */
+    @Synchronized
+    fun setDecoyPin(c: Context, pin: String?): Boolean {
+        val meta = readMeta(c)
+        if (pin == null) {
+            meta.remove("decoyHash")
+            meta.remove("decoySalt")
+        } else {
+            if (pin.length != meta.optInt("len")) return false
+            val stored = meta.optString("hash")
+            val same = if (stored.startsWith("v2:")) pinHash(pin, meta.optString("salt")) == stored else sha(meta.optString("salt") + pin) == stored
+            if (same) return false
+            val salt = hex(randomBytes(16))
+            meta.put("decoySalt", salt).put("decoyHash", pinHash(pin, salt))
+        }
+        writeMeta(c, meta)
+        return true
+    }
+
+    @Synchronized
+    fun recordBackup(c: Context, count: Int) {
+        writeMeta(c, readMeta(c).put("backupAt", System.currentTimeMillis()).put("backupCount", count))
+    }
+
+    /** Stores a front-camera photo, encrypted like every other Vault item. */
+    suspend fun addIntruder(c: Context, jpeg: ByteArray, time: Long): VaultItem? = withContext(Dispatchers.IO) {
+        val id = UUID.randomUUID().toString()
+        val file = File(dir(c), id)
+        val thumbFile = File(dir(c), "$id.t")
+        try {
+            val iv = randomBytes(16)
+            CipherOutputStream(BufferedOutputStream(file.outputStream(), BUFFER), cipherFor(c, Cipher.ENCRYPT_MODE, iv)).use { it.write(jpeg) }
+            val thumbIv = runCatching {
+                val full = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+                val scale = 360f / maxOf(full.width, full.height)
+                val small = if (scale >= 1f) full else Bitmap.createScaledBitmap(full, (full.width * scale).toInt().coerceAtLeast(1), (full.height * scale).toInt().coerceAtLeast(1), true)
+                val bytes = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 75, it) }.toByteArray()
+                val tiv = randomBytes(16)
+                thumbFile.writeBytes(cipherFor(c, Cipher.ENCRYPT_MODE, tiv).doFinal(bytes))
+                hex(tiv)
+            }.getOrDefault("")
+            val name = "Intruder_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date(time)) + ".jpg"
+            val item = VaultItem(id, name, "image/jpeg", false, jpeg.size.toLong(), time,
+                hex(MessageDigest.getInstance("SHA-256").digest(jpeg)), hex(iv), thumbIv)
+            saveItems(c, items(c) + item)
+            item
+        } catch (e: Throwable) {
+            file.delete()
+            thumbFile.delete()
+            if (e is CancellationException) throw e
+            null
+        }
     }
 
     @Synchronized
@@ -542,13 +621,17 @@ object Vault {
                     }
                     var item = VaultItem(id, json.getString("name"), json.getString("mime"), json.getBoolean("video"), size,
                         json.getLong("date"), hash, hex(newIv), "", false, json.optString("rel"), json.optLong("mod"))
-                    val tmp = openTemp(c, item)
-                    val thumbIv = writeThumb(c, Uri.fromFile(tmp), item.video, File(dir(c), "$id.t"))
-                    tmp.delete()
-                    item = VaultItem(id, item.name, item.mime, item.video, size, item.date, hash, item.iv, thumbIv, false,
-                        item.relPath, item.modified)
+                    // Recorded at once, so a failure further on deletes this file too instead of leaving it behind
                     made += item
                     existing += hash
+                    // A missing thumbnail never fails an import: the item simply shows a blank tile
+                    val thumbIv = runCatching {
+                        val tmp = openTemp(c, item)
+                        try { writeThumb(c, Uri.fromFile(tmp), item.video, File(dir(c), "$id.t")) } finally { tmp.delete() }
+                    }.getOrElse { if (it is CancellationException) throw it else "" }
+                    item = VaultItem(id, item.name, item.mime, item.video, size, item.date, hash, item.iv, thumbIv, false,
+                        item.relPath, item.modified)
+                    made[made.lastIndex] = item
                 }
             }
             if (made.isNotEmpty()) saveItems(c, items(c) + made)
