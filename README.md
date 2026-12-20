@@ -79,3 +79,4 @@ There is no cloud copy. If you forget your PIN or uninstall the app, hidden item
 [MIT](LICENSE) © 2026 kinetix-droid
 
 
+
