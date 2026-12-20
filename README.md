@@ -8,8 +8,11 @@ offline-first, privacy-focused apps.
 
 [Privacy policy](PRIVACY.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/kinetix-droid/JustAGallery/issues)
 
-<!-- Add fresh screenshots of the release build here, for example:
-![Photos](docs/screenshots/photos.png) -->
+
+| Photos | Private Vault | Photo Editor | Video Trimmer |
+| :---: | :---: | :---: | :---: |
+| ![Photos](docs/screenshots/photos.png) | ![Vault](docs/screenshots/vault.png) | ![Editor](docs/screenshots/editor.png) | ![Trimmer](docs/screenshots/trimmer.png) |
+
 
 ## Highlights
 
