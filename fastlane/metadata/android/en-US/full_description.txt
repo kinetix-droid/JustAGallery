@@ -1,0 +1,9 @@
+JustAGallery is a fast, lightweight (~5.4 MB), 100% offline photo and video gallery built with Jetpack Compose and Material 3. All internet permissions (INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE) are stripped at the manifest level so your photos never leave your device.
+
+Key Features:
+- AES-256 Private Vault with Hardware Keystore encryption, PBKDF2 PIN & Biometric unlock, Decoy PIN, 10-attempt Self-Destruct, Intruder Selfie, FLAG_SECURE screenshot blocking, and encrypted .jgv backups.
+- Two-Layer Flagship UI: System, Light, Dark, and True OLED (#000000) modes paired with Solid, Frosted, and Liquid Glass surfaces.
+- Pro Photo Editor with curved -45 to +45 degree straighten dial, 15+ tone and color adjustments, markup tools, press-and-hold compare, and EXIF stripping.
+- Lossless Video Trimmer with frame capture, playback speed, and rotation.
+- Studio Collage Maker (9 layouts, 4 aspect ratios, tap-to-swap) and offline LZW GIF Maker.
+- WhatsApp Status saver, Duplicate & Blurry photo cleanup, Recycle Bin, Guest Mode, and Home Screen widget.
