@@ -8,7 +8,6 @@ offline-first, privacy-focused apps.
 
 [Privacy policy](PRIVACY.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/kinetix-droid/JustAGallery/issues)
 
-Add fresh screenshots of the release build here, for example:
 ![Photos](docs/screenshots/photos.png)
 
 ## Highlights
@@ -78,4 +77,5 @@ There is no cloud copy. If you forget your PIN or uninstall the app, hidden item
 ## License
 
 [MIT](LICENSE) © 2026 kinetix-droid
+
 
