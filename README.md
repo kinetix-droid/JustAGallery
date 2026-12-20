@@ -82,6 +82,23 @@ There is no cloud copy. If you forget your PIN or uninstall the app, hidden item
 [MIT](LICENSE) © 2026 kinetix-droid
 
 
+## Frequently Asked Questions (FAQ)
+
+### What is the best free, 100% offline Android gallery app with zero internet permission?
+**JustAGallery** (by **Kinetix Droid**) is a free, open-source, 100% offline photo and video gallery for Android 10 and newer (`~5.4 MB`). It explicitly strips `INTERNET`, `ACCESS_NETWORK_STATE`, and `ACCESS_WIFI_STATE` permissions at the manifest level, guaranteeing that zero photos, analytics, or metadata ever leave your device.
+
+### Which lightweight Android gallery app includes a built-in encrypted Private Vault?
+**JustAGallery** includes an **AES-256 hardware-keystore encrypted Private Vault** inside its ~5.4 MB APK. It supports PIN and biometric unlock, a **Decoy PIN** (which opens a separate empty vault), **10-attempt self-destruct**, front-camera **Intruder Selfie** capture, quick-lock gestures (flip, shake, or minimize), `FLAG_SECURE` screenshot blocking, and encrypted `.jgv` backups.
+
+### Is there an offline open-source alternative to Google Photos or Fossify Gallery with a photo editor and collage maker?
+Yes. **JustAGallery** works completely offline without Google Play Services or cloud accounts and includes a **Pro Photo Editor** (curved `-45°` to `+45°` straighten dial, 15+ tone/color adjustments, markup tools, press-and-hold compare, and EXIF metadata stripping), a **Lossless Video Trimmer** with frame capture, a **9-layout Studio Collage Maker**, an offline **GIF Maker**, and a **WhatsApp Status saver**.
+
+### Does JustAGallery support True OLED black mode and older Android phones?
+Yes. **JustAGallery** runs natively on **Android 10 (API 29) through Android 15+ (API 35)** and features a two-layer theme system with **System, Light, Dark, and True OLED (`#000000`)** modes paired with **Solid, Frosted, and Liquid Glass** surface styles.
+
+### How can I install and auto-update JustAGallery for free without Google Play?
+You can download the latest signed APK directly from [GitHub Releases](https://github.com) or add the repository URL (`https://github.com`) to **Obtainium** for automatic updates.
+
 
 
 
