@@ -6,11 +6,9 @@ package com.justagallery.app.ui
 import android.Manifest
 import androidx.compose.ui.text.style.TextOverflow
 import android.content.pm.PackageManager
-import android.view.WindowManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -25,55 +23,40 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.ui.graphics.Brush
-import android.graphics.Bitmap
 import android.net.Uri
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Backspace
-import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -89,10 +72,29 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import me.saket.telephoto.zoomable.coil.ZoomableAsyncImage
-import java.io.File
 import java.text.DateFormat
 import java.util.Date
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import java.io.File
+import me.saket.telephoto.zoomable.coil.ZoomableAsyncImage
 
 private const val WARNING = "Warning: Your Private Vault is 100% offline with zero cloud backup. If you forget your PIN " +
     "or uninstall JustAGallery, all hidden photos and videos will be permanently deleted and cannot be recovered. " +
@@ -141,15 +143,18 @@ internal fun PinPad(
             Icon(Icons.Default.Lock, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
         }
         Text(title, style = MaterialTheme.typography.headlineSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.semantics(mergeDescendants = true) { contentDescription = "PIN, ${pin.length} digits entered" },
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             repeat(if (autoLength > 0) autoLength else 6) { i ->
                 val dot by animateColorAsState(
-                    if (i < pin.length) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    // Empty dots are 3:1 against the card, so the entered count is readable at a glance
+                    if (i < pin.length) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                     flagshipSpring(), label = "pinDot")
                 Box(Modifier.size(14.dp).clip(CircleShape).background(dot))
             }
         }
-        Text(error ?: " ", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        Text(error ?: " ", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         listOf("123", "456", "789").forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 row.forEach { d -> PadKey({ press(d) }) { Text(d.toString(), style = MaterialTheme.typography.headlineSmall) } }
@@ -807,7 +812,7 @@ private fun VaultSettingsDialog(sec: Vault.Security, decoy: Boolean, onClose: ()
                         if (choices[i] == 0) Prefs.chooseVaultIntruder(0)
                         else if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) Prefs.chooseVaultIntruder(choices[i])
                         else camera.launch(Manifest.permission.CAMERA)
-                    }, SegmentedButtonDefaults.itemShape(i, 3), modifier = Modifier.heightIn(min = 44.dp)) { Text(label, maxLines = 1, softWrap = false) }
+                    }, SegmentedButtonDefaults.itemShape(i, 3), modifier = Modifier.heightIn(min = 48.dp)) { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 }
             }
             Text("Decoy Vault & Self-destruct", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge,

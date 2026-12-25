@@ -15,7 +15,6 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
-import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -29,7 +28,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
-import com.justagallery.app.ui.theme.Cobalt
+import com.justagallery.app.ui.theme.Sapphire
 import kotlin.math.roundToInt
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,7 +42,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RotateRight
@@ -58,6 +56,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -208,16 +209,14 @@ private suspend fun saveTrim(context: Context, uri: Uri, startMs: Long, endMs: L
                 throw e
             }
         } else {
-            val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "JustAGallery")
-                .apply { mkdirs() }
-            val file = File(folder, name)
+            val file = File(galleryFolder(Environment.DIRECTORY_MOVIES), name)
             try {
                 temp.copyTo(file)
             } catch (e: Throwable) {
                 file.delete()
                 throw e
             }
-            MediaScannerConnection.scanFile(context, arrayOf(file.path), arrayOf(type), null)
+            scanIntoGallery(context, file, type)
         }
     } finally {
         temp.delete()
@@ -328,13 +327,13 @@ fun TrimScreen(media: Media, onClose: () -> Unit) {
     val changed = duration > 0 && (start > 0 || end < duration || mute || speed != 1f || turn != 0)
 
     FullScreen(close, motion = motion) {
-        MaterialTheme(colorScheme = darkColorScheme(primary = Cobalt, onPrimary = Color.White)) {
+        MaterialTheme(colorScheme = darkColorScheme(primary = Sapphire, onPrimary = Color.White)) {
             Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) {
                 LightSystemIcons()
                 Column(Modifier.fillMaxSize().statusBarsPadding().navBarSafe(),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     ScreenBar("Video Editor", close) {
-                        CtaPill("Export", Modifier.padding(start = 8.dp, end = 8.dp).height(40.dp), enabled = changed && !saving, busy = saving) {
+                        CtaPill("Export", Modifier.padding(start = 8.dp, end = 8.dp).heightIn(min = 48.dp), enabled = changed && !saving, busy = saving) {
                             if (Build.VERSION.SDK_INT < 29) permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                             else save()
                         }
@@ -409,6 +408,7 @@ fun TrimScreen(media: Media, onClose: () -> Unit) {
                                         }
                                     }
                                     RangeSlider(
+                                        modifier = Modifier.semantics { contentDescription = "Trim start and end" },
                                         value = start.toFloat()..end.toFloat(),
                                         onValueChange = { range ->
                                             val from = range.start.toLong()
@@ -422,7 +422,7 @@ fun TrimScreen(media: Media, onClose: () -> Unit) {
                                         },
                                         valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
                                         enabled = !saving && duration > MIN_CLIP_MS,
-                                        colors = SliderDefaults.colors(thumbColor = Cobalt, activeTrackColor = Cobalt),
+                                        colors = SliderDefaults.colors(thumbColor = Sapphire, activeTrackColor = Sapphire),
                                         // A lossless cut must start on a keyframe: move the handle there so the preview is truthful
                                         onValueChangeFinished = {
                                             val asked = start
@@ -496,12 +496,13 @@ fun TrimScreen(media: Media, onClose: () -> Unit) {
                             Row(Modifier.padding(5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 VideoTool.entries.forEach { option ->
                                     val on = tool == option
-                                    val tint = if (on) Color.White else Color.White.copy(alpha = 0.68f)
-                                    Column(Modifier.weight(1f).clip(CircleShape).background(if (on) Cobalt else Color.Transparent)
+                                    val tint = if (on) Color.White else Color.White.copy(alpha = glassInk)
+                                    Column(Modifier.weight(1f).clip(CircleShape).background(if (on) Sapphire else Color.Transparent)
                                         .tactile { tool = option }.heightIn(min = 52.dp).padding(vertical = 6.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                         Icon(option.icon, null, Modifier.size(20.dp), tint = tint)
-                                        Text(option.label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1, softWrap = false)
+                                        Text(option.label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1, softWrap = false,
+                                            overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -522,8 +523,9 @@ private enum class VideoTool(val label: String, val icon: androidx.compose.ui.gr
 private fun VideoSlider(label: String, value: Float, onChange: (Float) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(92.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1)
-        Slider(value, onChange, Modifier.weight(1f), valueRange = -1f..1f,
-            colors = SliderDefaults.colors(thumbColor = Cobalt, activeTrackColor = Cobalt))
+        Slider(value, onChange, Modifier.weight(1f).semantics { contentDescription = label; stateDescription = "%+d".format((value * 100).roundToInt()) },
+            valueRange = -1f..1f,
+            colors = SliderDefaults.colors(thumbColor = Sapphire, activeTrackColor = Sapphire))
         Text("%+d".format((value * 100).roundToInt()), Modifier.width(40.dp), textAlign = TextAlign.End,
             style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }

@@ -6,10 +6,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.ExifInterface
-import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -71,16 +69,14 @@ private fun saveResized(context: Context, bitmap: Bitmap, png: Boolean) {
             throw e
         }
     } else {
-        val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "JustAGallery")
-            .apply { mkdirs() }
-        val file = File(folder, name)
+        val file = File(galleryFolder(), name)
         try {
             file.outputStream().use { check(bitmap.compress(format, 95, it)) }
         } catch (e: Throwable) {
             file.delete()
             throw e
         }
-        MediaScannerConnection.scanFile(context, arrayOf(file.path), arrayOf(type), null)
+        scanIntoGallery(context, file, type)
     }
 }
 

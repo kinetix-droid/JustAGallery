@@ -80,7 +80,7 @@ fun JustAGalleryTheme(
     }
     val mode = if (!darkTheme) ThemeMode.Light else if (oled) ThemeMode.Oled else ThemeMode.Dark
     val glass = remember(surfaceStyle, mode) { GlassConfig(surfaceStyle, mode) }
-    CompositionLocalProvider(LocalGlassConfig provides glass) {
+    CompositionLocalProvider(LocalGlassConfig provides glass, LocalReducedMotion provides rememberReducedMotion()) {
         MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
     }
 }

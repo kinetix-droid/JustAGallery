@@ -1,0 +1,1 @@
+JustAGallery v2.1: Sapphire color palette refresh, 'from Kinetix Droid' launch splash screen, 'JustAGallery by Kinetix Droid' Android Recents title, full-bleed launcher icon, Favorites quick-filter, Bin Undo snackbar, TalkBack accessibility upgrades, and fixed collage picker to exclude unsupported videos.

@@ -16,7 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
-import com.justagallery.app.ui.theme.Cobalt
+import com.justagallery.app.ui.theme.Sapphire
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,6 +29,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -38,8 +42,20 @@ import com.justagallery.app.data.gridThumbPx
 import java.text.DateFormat
 import java.util.Date
 
+/** What TalkBack says for a tile: "Video, 0:18, 20 Dec 2026, favorite". */
+private fun tileDescription(m: Media, favorite: Boolean): String = buildString {
+    append(when {
+        m.isVideo -> if (m.duration > 0) "Video, ${clock(m.duration)}" else "Video"
+        m.mimeType == "image/gif" -> "Animated image"
+        else -> "Photo"
+    })
+    if (m.dateTaken > 0) append(", ").append(java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(m.dateTaken)))
+    if (favorite) append(", favorite")
+}
+
 private val SmokedFill = Color(0x9E000000) // black at 0.62
 private val SmokedRim = Color(0x26FFFFFF) // white at 0.15
+private val TileShape = RoundedCornerShape(10.dp) // one shape for every tile: nothing is allocated per cell while scrolling
 
 /** One photo or video, as a square tile or (with [list]) a row. Used by Photos, folders and the Bin. */
 @Composable
@@ -59,13 +75,21 @@ internal fun MediaTile(
     // The pick animation exists only while selecting, so a scrolling tile carries no animation state
     val scale = if (selecting || on) animateFloatAsState(if (on) 0.94f else 1f, flagshipSpring(), label = "pick") else null
     val tick = rememberHapticTick()
-    val primary = MaterialTheme.colorScheme.primary
-    val shape = RoundedCornerShape(10.dp)
+    val shape = TileShape
     val source = remember { MutableInteractionSource() }
     val touch = (if (scale == null) Modifier else Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value })
         .clip(shape)
-        .then(if (on) Modifier.border(2.dp, Cobalt, shape) else Modifier)
-        .combinedClickable(source, LocalIndication.current, onLongClick = { tick(); onToggle() }, onClick = onClick)
+        .then(if (on) Modifier.border(2.dp, Sapphire, shape) else Modifier)
+        .semantics(mergeDescendants = true) {
+            // Built only when TalkBack (or another service) asks, so scrolling never pays for it
+            contentDescription = tileDescription(m, favorite)
+            if (selecting) {
+                selected = on
+                stateDescription = if (on) "Selected" else "Not selected"
+            }
+        }
+        .combinedClickable(source, LocalIndication.current, onClickLabel = if (selecting) "Select" else "Open",
+            onLongClickLabel = "Select", onLongClick = { tick(); onToggle() }, onClick = onClick)
     val fit = ContentScale.Crop // always fills the tile edge to edge: no grey letterbox bars
 
     val picture: @Composable (Modifier) -> Unit = { frame ->
@@ -93,11 +117,11 @@ internal fun MediaTile(
                 color = Color.White, fontSize = 9.sp, lineHeight = 11.sp, maxLines = 2)
             if (!list && favorite && !selecting) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
                 .clip(CircleShape).background(SmokedFill).border(1.dp, SmokedRim, CircleShape), Alignment.Center) {
-                Icon(Icons.Default.Favorite, "Favorite", Modifier.size(13.dp), tint = Color.White)
+                Icon(Icons.Default.Favorite, null, Modifier.size(13.dp), tint = Color.White)
             }
             if (on) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(22.dp)
-                .clip(CircleShape).background(Cobalt).border(1.5.dp, Color.White, CircleShape), Alignment.Center) {
-                Icon(Icons.Default.Check, "Selected", Modifier.size(14.dp), tint = Color.White)
+                .clip(CircleShape).background(Sapphire).border(1.5.dp, Color.White, CircleShape), Alignment.Center) {
+                Icon(Icons.Default.Check, null, Modifier.size(14.dp), tint = Color.White)
             } else if (selecting) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(22.dp)
                 .clip(CircleShape).background(SmokedFill).border(1.5.dp, Color.White, CircleShape))
         }

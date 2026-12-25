@@ -92,7 +92,7 @@ object Prefs {
         columns = store.getInt("columns", 2)
         listView = store.getBoolean("list", false)
         seconds = store.getInt("seconds", 5)
-        hiddenTypes = store.getStringSet("types", emptySet())!!.toSet()
+        hiddenTypes = store.getStringSet("types", emptySet()).orEmpty().toSet()
         groupMode = store.getString("group", "month") ?: "month"
         sortMode = store.getString("sort", "newest") ?: "newest"
         dynamic = store.getBoolean("dynamic", false)
@@ -108,7 +108,7 @@ object Prefs {
         chips = store.getBoolean("chips", true)
         memories = store.getBoolean("memories", true)
         memoriesDismissed = store.getInt("memoriesDismissed", 0)
-        pinned = store.getStringSet("pinned", emptySet())!!.toSet()
+        pinned = store.getStringSet("pinned", emptySet()).orEmpty().toSet()
         showVaultCard = store.getBoolean("showVaultCard", true)
         showBinCard = store.getBoolean("showBinCard", true)
         vaultFingerprint = store.getBoolean("vaultFingerprint", false)
@@ -132,7 +132,7 @@ object Prefs {
         photosList = store.getBoolean("photosList", false)
         squareCrop = store.getBoolean("squareCrop", true)
         animateGifs = store.getBoolean("animateGifs", false)
-        hiddenFolders = store.getStringSet("hidden", emptySet())!!.toSet()
+        hiddenFolders = store.getStringSet("hidden", emptySet()).orEmpty().toSet()
         store.getStringSet("excluded", null)?.let { old ->
             hiddenFolders = hiddenFolders + old
             store.edit().putStringSet("hidden", hiddenFolders).remove("excluded").apply()

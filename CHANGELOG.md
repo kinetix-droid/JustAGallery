@@ -2,6 +2,51 @@
 
 All notable changes to JustAGallery. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.1] - 2026-12-21
+
+### Changed
+- Branding: **JustAGallery** under the home-screen icon, in App Info and in the widget picker. The Recents card reads
+  **JustAGallery by Kinetix Droid** (task title set on start and resume). "from Kinetix Droid" also appears on the launch
+  splash and in Settings > About ("v2.1 • from Kinetix Droid").
+- Launcher icon: the emblem is scaled up 15% around the exact centre of the adaptive icon (outer ring at r = 35 of the 36
+  the circular mask keeps), so it fills the icon boldly without clipping.
+- Splash branding: "from" is light slate on the dark splash and dark slate on the light one (it was too faint to see),
+  with larger lettering.
+- Palette: a refined, cohesive set of Light (#F8FAFC canvas, white cards, slate hairlines), Dark (layered
+  #0B0F17 > #131926 > #1C2434 > #252F43) and true-black OLED themes. One accent, Electric Sapphire, with Warm Amber and
+  Emerald status colours. The theme's text pairs were checked against WCAG 2.1: body text is AAA on every layer, secondary text is at
+  least 5.3:1, and white on the Sapphire and Delete fills is at least 4.65:1 (it was 3.2:1 on the old blue).
+- Frosted and Liquid Glass: new tints that follow the palette layers, a stronger specular top-edge highlight on Liquid,
+  and a higher tint so text stays legible over very bright or very dark photos.
+- Motion: one spring (damping 0.85, stiffness 400) for tabs, pills, docks and selection. When system animations are off
+  (Settings > Accessibility > Remove animations), our entrance and page animations skip to the end.
+- Launch splash shows the emblem with "from Kinetix Droid" beneath it: the system splash branding image on Android 12+,
+  and a matching centred launch window on Android 10 and 11.
+- Grid thumbnails no longer fade in when they are not cached, so tiles appear immediately while scrolling.
+- Gallery files (GIF, collage, trimmed video, resize, WhatsApp statuses) share one folder and one media-scan helper.
+
+### Added
+- Favorites quick-filter chip on Photos.
+- Undo on "Moved to Bin" (Android 10 and 11+), with a Pill message that can carry an action button and is read out by
+  TalkBack.
+- Swipe up in the viewer opens the Info sheet (swipe down still closes).
+- Accessibility: TalkBack reads each thumbnail as "Photo / Video, duration, date, favorite", with selected state while
+  selecting. Sliders and both degree dials are adjustable by TalkBack and read their value. PIN entry announces the digit
+  count and errors. Controls found below 48 x 48 dp (toolbar icons, chips, colour swatches, the Save, Export and Reset pills, round overlay buttons) were raised to 48 dp. Fixed-width tab labels ellipsize at large font sizes
+  instead of overlapping.
+
+### Removed
+- Unused code: an unused glass helper, the duplicate press modifier (now one implementation), unused fields on the Albums utility colours, and unused imports across the project.
+- Android Studio template colours that nothing referenced.
+
+### Fixed
+- Photos tab showed no photos: the floating search pill stretched to the full screen height and covered the grid. It is
+  now exactly as tall as its content.
+- Collage Studio no longer offers or accepts videos (GitHub issue #1): choosing photos for a collage or GIF lists still
+  images only, and a mixed selection builds the collage from its photos and says that videos were left out.
+- Grid tiles share one shape and no longer read the theme per cell while scrolling.
+- A force-unwrap in the GIF maker that could throw on an unreadable first photo, and three preference reads that force-unwrapped.
+
 ## [2.0] - 2026-12-20
 
 First public GitHub release (`versionCode 6`, Android 10 and newer).

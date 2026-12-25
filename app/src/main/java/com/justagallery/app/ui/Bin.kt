@@ -22,7 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
-import com.justagallery.app.ui.theme.Cobalt
+import com.justagallery.app.ui.theme.Sapphire
 import com.justagallery.app.ui.theme.Danger
 import androidx.compose.ui.Alignment
 import com.justagallery.app.data.Prefs
@@ -141,10 +141,12 @@ fun rememberBin(onDone: () -> Unit, onDeleted: suspend (List<String>) -> Unit): 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("bin", Context.MODE_PRIVATE) }
-    var hidden by remember { mutableStateOf(prefs.getStringSet("uris", emptySet())!!.toSet()) }
+    var hidden by remember { mutableStateOf(prefs.getStringSet("uris", emptySet()).orEmpty().toSet()) }
     var asked by remember { mutableStateOf<Pair<Ask, List<Media>>?>(null) }
     var deleting by remember { mutableStateOf(emptyList<Media>()) }
     var pendingTrash by remember { mutableStateOf(emptyList<String>()) }
+    var pendingTrashItems by remember { mutableStateOf(emptyList<Media>()) }
+    var undoBin by remember { mutableStateOf(emptyList<Media>()) }
     var expiredAsk by remember { mutableStateOf(emptyList<Media>()) }
     val modern = Build.VERSION.SDK_INT >= 30
     val system = systemRequest {
@@ -153,6 +155,9 @@ fun rememberBin(onDone: () -> Unit, onDeleted: suspend (List<String>) -> Unit): 
             pendingTrash = emptyList()
             BinClock.stamp(context, trashed)
             if (modern && (Prefs.binDays > 30 || Prefs.binDays == 0)) scope.launch(Dispatchers.IO) { BinClock.extend(context, trashed) }
+            val moved = pendingTrashItems
+            pendingTrashItems = emptyList()
+            if (moved.isNotEmpty()) Pill.show("Moved ${itemCount(moved.size)} to Bin", "Undo") { undoBin = moved }
         }
         onDone()
     }
@@ -191,8 +196,13 @@ fun rememberBin(onDone: () -> Unit, onDeleted: suspend (List<String>) -> Unit): 
     fun run(ask: Ask, items: List<Media>) {
         when (ask) {
             Ask.BIN ->
-                if (modern) { pendingTrash = items.map { it.uri }; system(MediaStore.createTrashRequest(context.contentResolver, uris(items), true)) }
-                else { BinClock.stamp(context, items.map { it.uri }); save(hidden + items.map { it.uri }); onDone() }
+                if (modern) {
+                    pendingTrash = items.map { it.uri }; pendingTrashItems = items
+                    system(MediaStore.createTrashRequest(context.contentResolver, uris(items), true))
+                } else {
+                    BinClock.stamp(context, items.map { it.uri }); save(hidden + items.map { it.uri }); onDone()
+                    Pill.show("Moved ${itemCount(items.size)} to Bin", "Undo") { undoBin = items }
+                }
             Ask.RESTORE -> {
                 BinClock.forget(context, items.map { it.uri })
                 if (modern) system(MediaStore.createTrashRequest(context.contentResolver, uris(items), false))
@@ -205,6 +215,12 @@ fun rememberBin(onDone: () -> Unit, onDeleted: suspend (List<String>) -> Unit): 
                 else permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }
         }
+    }
+
+    // "Undo" on the Moved-to-Bin message restores at once, with no second question
+    if (undoBin.isNotEmpty()) {
+        val items = undoBin
+        LaunchedEffect(items) { undoBin = emptyList(); run(Ask.RESTORE, items) }
     }
 
     asked?.let { (ask, items) -> key(ask) {
@@ -317,11 +333,11 @@ internal fun BinGrid(
 internal fun BinPillRow(restoreLabel: String, onRestore: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         if (maxWidth >= 400.dp) androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-            CtaPill(restoreLabel, Modifier.weight(1f).height(52.dp), Cobalt, Icons.Default.Refresh, onClick = onRestore)
-            CtaPill("Delete Permanently", Modifier.weight(1f).height(52.dp), Danger, Icons.Default.Delete, onClick = onDelete)
+            CtaPill(restoreLabel, Modifier.weight(1f).heightIn(min = 52.dp), Sapphire, Icons.Default.Refresh, onClick = onRestore)
+            CtaPill("Delete Permanently", Modifier.weight(1f).heightIn(min = 52.dp), Danger, Icons.Default.Delete, onClick = onDelete)
         } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            CtaPill(restoreLabel, Modifier.fillMaxWidth().height(48.dp), Cobalt, Icons.Default.Refresh, onClick = onRestore)
-            CtaPill("Delete Permanently", Modifier.fillMaxWidth().height(48.dp), Danger, Icons.Default.Delete, onClick = onDelete)
+            CtaPill(restoreLabel, Modifier.fillMaxWidth().heightIn(min = 48.dp), Sapphire, Icons.Default.Refresh, onClick = onRestore)
+            CtaPill("Delete Permanently", Modifier.fillMaxWidth().heightIn(min = 48.dp), Danger, Icons.Default.Delete, onClick = onDelete)
         }
     }
 }

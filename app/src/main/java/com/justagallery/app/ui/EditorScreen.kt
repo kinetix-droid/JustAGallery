@@ -61,7 +61,6 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,6 +76,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -89,7 +94,8 @@ import com.justagallery.app.data.Thumb
 import com.justagallery.app.ui.theme.DarkContainerHigh
 import com.justagallery.app.ui.theme.DarkOnBackground
 import com.justagallery.app.ui.theme.DarkOnPrimary
-import com.justagallery.app.ui.theme.DarkPrimary
+import com.justagallery.app.ui.theme.Sapphire
+import com.justagallery.app.ui.theme.SapphireBright
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -102,7 +108,10 @@ import androidx.compose.ui.graphics.Brush as Shade
 
 /** The photo canvas is pure black in every theme, so colours are judged against true black. */
 private val EditorCanvas = Color.Black
-private val Accent = DarkPrimary
+/** Fill of active tools and the Save Copy pill: white sits on it (4.65:1). */
+private val Accent = Sapphire
+/** The same blue lifted for text, lines and outlines on the black canvas (8:1). */
+private val AccentText = SapphireBright
 private val Dim = Color.White.copy(alpha = 0.62f)
 private const val PreviewEdge = 1440
 
@@ -182,7 +191,7 @@ private fun Modifier.zoomGestures(view: ViewZoom, enabled: Boolean, oneFinger: B
 
 @Composable
 private fun ZoomReset(view: ViewZoom, modifier: Modifier) {
-    if (view.scale > 1.01f) Box(modifier.height(40.dp).pressable { view.reset() }.liquidGlassPill()
+    if (view.scale > 1.01f) Box(modifier.height(48.dp).pressable { view.reset() }.liquidGlassPill()
         .padding(horizontal = 14.dp), Alignment.Center) {
         Text("${"%.1f".format(view.scale)}×  •  Reset zoom", fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
@@ -237,7 +246,7 @@ fun EditorScreen(media: Media, onClose: () -> Unit) {
     }
 
     FullScreen({ requestClose() }, motion = motion) {
-        MaterialTheme(colorScheme = darkColorScheme(primary = Accent, onPrimary = DarkOnPrimary,
+        MaterialTheme(colorScheme = darkColorScheme(primary = AccentText, onPrimary = DarkOnPrimary,
             background = EditorCanvas, surface = EditorCanvas, surfaceContainerHigh = DarkContainerHigh,
             onBackground = DarkOnBackground, onSurface = DarkOnBackground),
             typography = MaterialTheme.typography) {
@@ -418,14 +427,14 @@ private fun TextEntryDialog(model: EditorModel, editing: Boolean, onClose: () ->
 private fun GlassIcon(
     icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit
 ) {
-    Box(modifier.size(44.dp).pressable(onClick = onClick).liquidGlassPill(), Alignment.Center) {
+    Box(modifier.size(48.dp).pressable(onClick = onClick).liquidGlassPill(), Alignment.Center) {
         Icon(icon, label, Modifier.size(22.dp))
     }
 }
 
 @Composable
 private fun BarIcon(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
-    Box(Modifier.size(44.dp).pressable(enabled, onClick), Alignment.Center) {
+    Box(Modifier.size(48.dp).pressable(enabled, onClick), Alignment.Center) {
         Icon(icon, label, Modifier.size(22.dp), tint = Color.White.copy(alpha = if (enabled) 1f else 0.3f))
     }
 }
@@ -441,7 +450,7 @@ private fun TopBar(
             Row {
                 BarIcon(Icons.AutoMirrored.Rounded.Undo, "Undo", model.canUndo) { model.undo() }
                 BarIcon(Icons.AutoMirrored.Rounded.Redo, "Redo", model.canRedo) { model.redo() }
-                Box(Modifier.size(44.dp).pointerInput(Unit) {
+                Box(Modifier.size(48.dp).pointerInput(Unit) {
                     detectTapGestures(onPress = {
                         comparing.value = true
                         tryAwaitRelease()
@@ -449,12 +458,12 @@ private fun TopBar(
                     })
                 }, Alignment.Center) {
                     Icon(Icons.Rounded.Compare, "Hold to compare", Modifier.size(22.dp),
-                        tint = if (comparing.value) Accent else Color.White)
+                        tint = if (comparing.value) AccentText else Color.White)
                 }
             }
         }
         val active = enabled && !saving && model.hasChanges
-        Box(Modifier.align(Alignment.CenterEnd).height(40.dp)
+        Box(Modifier.align(Alignment.CenterEnd).height(48.dp)
             .pressable(active, onSave).clip(CircleShape)
             .background(if (active || saving) Accent else Color.White.copy(alpha = 0.12f))
             .padding(horizontal = 14.dp), Alignment.Center) {
@@ -466,7 +475,7 @@ private fun TopBar(
 
 @Composable
 private fun ResetButton(model: EditorModel, modifier: Modifier) {
-    if (model.hasChanges) Box(modifier.height(40.dp).pressable { model.reset() }
+    if (model.hasChanges) Box(modifier.height(48.dp).pressable { model.reset() }
         .liquidGlassPill().padding(horizontal = 14.dp), Alignment.Center) {
         Text("Reset", fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
@@ -694,7 +703,7 @@ private fun AdjustPanel(model: EditorModel, selected: Adjustment, photo: Bitmap?
     val blur = rememberMotionBlurState()
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().padding(vertical = 4.dp)) {
-        Row(Modifier.fillMaxWidth().height(46.dp).scrollVelocityMotionBlur(blur)
+        Row(Modifier.fillMaxWidth().height(48.dp).scrollVelocityMotionBlur(blur)
             .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
             // 1-tap Auto-Enhance: reads the photo's brightness spread and sets gentle values; one undo step
             Column(Modifier.width(68.dp).fillMaxHeight().pressable(photo != null) {
@@ -705,8 +714,8 @@ private fun AdjustPanel(model: EditorModel, selected: Adjustment, photo: Bitmap?
                     model.commit()
                 }
             }, Arrangement.Center, Alignment.CenterHorizontally) {
-                Icon(Icons.Rounded.AutoFixHigh, null, Modifier.size(20.dp), tint = if (photo != null) Accent else Dim)
-                Text("Auto", color = if (photo != null) Accent else Dim, fontSize = 11.sp, lineHeight = 14.sp,
+                Icon(Icons.Rounded.AutoFixHigh, null, Modifier.size(20.dp), tint = if (photo != null) AccentText else Dim)
+                Text("Auto", color = if (photo != null) AccentText else Dim, fontSize = 11.sp, lineHeight = 14.sp,
                     fontWeight = FontWeight.Medium, maxLines = 1)
             }
             Adjustment.entries.forEach { item ->
@@ -724,7 +733,7 @@ private fun AdjustPanel(model: EditorModel, selected: Adjustment, photo: Bitmap?
         }
         key(selected) {
             Dial(selected.min, 100, current = { model.value(selected) * 100 }, onChange = { model.set(selected, it / 100f) },
-                onDone = { model.commit() },
+                onDone = { model.commit() }, description = selected.label,
                 label = when (selected) {
                     Adjustment.TiltH, Adjustment.TiltV -> { n: Int ->
                         (if (selected == Adjustment.TiltH) "Horizontal tilt " else "Vertical tilt ") + (if (n > 0) "+$n" else "$n")
@@ -740,7 +749,8 @@ private fun AdjustPanel(model: EditorModel, selected: Adjustment, photo: Bitmap?
 private fun Dial(
     min: Int, max: Int, current: () -> Float, onChange: (Int) -> Unit, onDone: () -> Unit,
     spacing: Dp = 3.dp, every: Int = 5, major: Int = 25, detent: Float = 2f,
-    label: (Int) -> String = { if (it > 0) "+$it" else "$it" }
+    label: (Int) -> String = { if (it > 0) "+$it" else "$it" },
+    description: String = "Adjustment"
 ) {
     val scope = rememberCoroutineScope()
     val tick = rememberHapticTick()
@@ -763,7 +773,14 @@ private fun Dial(
     }
 
     Readout(current, label)
-    Canvas(Modifier.fillMaxWidth().height(36.dp).scrollVelocityMotionBlur(blur)
+    Canvas(Modifier.fillMaxWidth().height(48.dp).scrollVelocityMotionBlur(blur)
+        // TalkBack: this behaves like a slider, so volume keys or swipe up and down change the value
+        .semantics {
+            contentDescription = description
+            stateDescription = label(current().roundToInt())
+            progressBarRangeInfo = ProgressBarRangeInfo(current(), min.toFloat()..max.toFloat())
+            setProgress { target -> send(target); onDone(); true }
+        }
         .draggable(drag, Orientation.Horizontal,
             onDragStarted = { fling?.cancel(); raw = current() },
             onDragStopped = { velocity ->
@@ -798,10 +815,10 @@ private fun Dial(
             val big = tick % major == 0
             val fade = 1f - abs(x - middle) / middle
             val tall = if (big) 18.dp.toPx() else 10.dp.toPx()
-            drawLine(if (tick == 0) Accent else Color.White.copy(alpha = fade * if (big) 0.9f else 0.45f),
+            drawLine(if (tick == 0) AccentText else Color.White.copy(alpha = fade * if (big) 0.9f else 0.45f),
                 Offset(x, (size.height - tall) / 2), Offset(x, (size.height + tall) / 2), 1.5.dp.toPx(), StrokeCap.Round)
         }
-        drawLine(Accent, Offset(middle, 3.dp.toPx()), Offset(middle, size.height - 3.dp.toPx()),
+        drawLine(AccentText, Offset(middle, 3.dp.toPx()), Offset(middle, size.height - 3.dp.toPx()),
             3.dp.toPx(), StrokeCap.Round)
     }
 }
@@ -810,7 +827,7 @@ private fun Dial(
 private fun Readout(current: () -> Float, label: (Int) -> String) {
     val number = current().roundToInt()
     Text(label(number), Modifier.fillMaxWidth().height(20.dp),
-        color = if (number == 0) Dim else Accent, fontSize = 13.sp, lineHeight = 18.sp,
+        color = if (number == 0) Dim else AccentText, fontSize = 13.sp, lineHeight = 18.sp,
         fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
 }
 
@@ -830,14 +847,14 @@ private fun FilterPanel(model: EditorModel, preview: Bitmap?) {
             val selected = model.filter == index
             Column(Modifier.pressable { model.filter = index; model.commit() },
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.size(62.dp).border(2.dp, if (selected) Accent else Color.Transparent,
+                Box(Modifier.size(62.dp).border(2.dp, if (selected) AccentText else Color.Transparent,
                     RoundedCornerShape(16.dp)).padding(3.dp).clip(RoundedCornerShape(13.dp))) {
                     thumb?.let {
                         Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
                             colorFilter = ColorFilter.colorMatrix(ColorMatrix(values)))
                     }
                 }
-                Text(name, color = if (selected) Accent else Dim, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Text(name, color = if (selected) AccentText else Dim, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -847,8 +864,8 @@ private fun FilterPanel(model: EditorModel, preview: Bitmap?) {
 private fun Chip(
     label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit
 ) {
-    val tint = if (selected) DarkOnPrimary else Color.White
-    Row(modifier.height(44.dp).pressable(onClick = onClick).clip(CircleShape)
+    val tint = Color.White
+    Row(modifier.heightIn(min = 48.dp).pressable(onClick = onClick).clip(CircleShape)
         .background(if (selected) Accent else Color.White.copy(alpha = 0.09f)).padding(horizontal = 10.dp),
         Arrangement.Center, Alignment.CenterVertically) {
         Text(label, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -895,9 +912,15 @@ private fun AngleDial(degrees: Float, onChange: (Float) -> Unit, onDone: () -> U
         }
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(if (degrees == 0f) "0°" else "%+.1f°".format(degrees), Modifier.height(22.dp), color = if (degrees == 0f) Dim else Accent,
+        Text(if (degrees == 0f) "0°" else "%+.1f°".format(degrees), Modifier.height(22.dp), color = if (degrees == 0f) Dim else AccentText,
             fontSize = 13.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
-        Canvas(Modifier.fillMaxWidth().height(46.dp)
+        Canvas(Modifier.fillMaxWidth().height(48.dp)
+            .semantics {
+                contentDescription = "Straighten angle"
+                stateDescription = "%+.1f degrees".format(degrees)
+                progressBarRangeInfo = ProgressBarRangeInfo(degrees, -45f..45f)
+                setProgress { target -> onChange((target.coerceIn(-45f, 45f) * 2f).roundToInt() / 2f); onDone(); true }
+            }
             .draggable(drag, Orientation.Horizontal, onDragStarted = { raw = latest }, onDragStopped = { onDone() })
             .pointerInput(Unit) { detectTapGestures(onDoubleTap = { raw = 0f; onChange(0f); tick(); onDone() }) }) {
             val centre = Offset(size.width / 2f, 14.dp.toPx() + radius)
@@ -909,10 +932,10 @@ private fun AngleDial(degrees: Float, onChange: (Float) -> Unit, onDone: () -> U
                 val big = t % 5 == 0
                 val length = if (big) 16.dp.toPx() else 9.dp.toPx()
                 val fade = (1f - abs(outer.x - size.width / 2f) / (size.width / 2f)).coerceIn(0f, 1f)
-                drawLine(if (t == 0) Accent else Color.White.copy(alpha = fade * if (big) 0.9f else 0.45f),
+                drawLine(if (t == 0) AccentText else Color.White.copy(alpha = fade * if (big) 0.9f else 0.45f),
                     outer, centre + direction * (radius - length), 1.5.dp.toPx(), StrokeCap.Round)
             }
-            drawLine(Accent, Offset(size.width / 2f, 4.dp.toPx()), Offset(size.width / 2f, 26.dp.toPx()), 3.dp.toPx(), StrokeCap.Round)
+            drawLine(AccentText, Offset(size.width / 2f, 4.dp.toPx()), Offset(size.width / 2f, 26.dp.toPx()), 3.dp.toPx(), StrokeCap.Round)
         }
     }
 }
@@ -926,24 +949,25 @@ private fun MarkupPanel(model: EditorModel, onAddText: () -> Unit) {
                     Chip(label, model.brush == key, Modifier.widthIn(min = 76.dp)) { model.brush = key }
                 }
         }
-        Row(Modifier.height(44.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Row(Modifier.height(48.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
             when (model.brush) {
                 "text" -> {
                     Chip("Add text", false, Modifier.widthIn(min = 64.dp)) { onAddText() }
                     listOf(Color.White, Color.Black, Color(0xFFFFB84D), Color(0xFFFF5E7E), Color(0xFF4F8BFF)).forEach { swatch ->
-                        Box(Modifier.size(26.dp).pressable {
+                        // 48 dp touch target around a 26 dp swatch
+                        Box(Modifier.size(48.dp).pressable {
                             model.textColor = swatch; model.styleSelectedText(); model.commit()
-                        }.clip(CircleShape).background(swatch).border(if (swatch == model.textColor) 3.dp else 1.dp,
-                            if (swatch == model.textColor) Accent else Dim, CircleShape))
+                        }.padding(11.dp).clip(CircleShape).background(swatch).border(if (swatch == model.textColor) 3.dp else 1.dp,
+                            if (swatch == model.textColor) AccentText else Dim, CircleShape))
                     }
-                    Slider(model.textSize, { model.textSize = it; model.styleSelectedText() }, Modifier.weight(1f),
+                    Slider(model.textSize, { model.textSize = it; model.styleSelectedText() }, Modifier.weight(1f).semantics { contentDescription = "Text size" },
                         valueRange = 0f..1f, onValueChangeFinished = { model.commit() })
                 }
                 "pen", "highlight" -> {
                     listOf(Color.Red, Color.Yellow, Color.White, Color.Black).forEach { swatch ->
-                        Box(Modifier.size(28.dp).pressable { model.penColor = swatch }.clip(CircleShape)
+                        Box(Modifier.size(48.dp).pressable { model.penColor = swatch }.padding(10.dp).clip(CircleShape)
                             .background(swatch).border(if (swatch == model.penColor) 3.dp else 1.dp,
-                                if (swatch == model.penColor) Accent else Dim, CircleShape))
+                                if (swatch == model.penColor) AccentText else Dim, CircleShape))
                     }
                     SizeSlider(model, Modifier.weight(1f))
                 }
@@ -1002,14 +1026,14 @@ private fun TextOverlay(model: EditorModel, imageW: Int, imageH: Int, onEdit: ()
         val t = model.texts.getOrNull(i) ?: return@Canvas
         val to = area(size)
         val r = textBounds(t, to.left, to.top, to.width, to.height)
-        drawRect(Accent, Offset(r.left - 6.dp.toPx(), r.top - 4.dp.toPx()),
+        drawRect(AccentText, Offset(r.left - 6.dp.toPx(), r.top - 4.dp.toPx()),
             Size(r.width() + 12.dp.toPx(), r.height() + 8.dp.toPx()), style = Stroke(1.5.dp.toPx()))
     }
 }
 
 @Composable
 private fun SizeSlider(model: EditorModel, modifier: Modifier) {
-    Slider(model.brushSize, { model.brushSize = it }, modifier, valueRange = 0.1f..1f)
+    Slider(model.brushSize, { model.brushSize = it }, modifier.semantics { contentDescription = "Brush size" }, valueRange = 0.1f..1f)
 }
 
 /** Quick tools (rotate, flip, reset) on the left, then the layers: every markup stroke and every text. */

@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.justagallery.app.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -21,13 +22,14 @@ internal fun <T> silk() = tween<T>(durationMillis = 220, easing = FastOutSlowInE
 
 /** The open and close animation of one full-screen page. Call [close] instead of removing the page directly. */
 @Stable
-class PageMotion internal constructor(private val scope: CoroutineScope) {
+class PageMotion internal constructor(private val scope: CoroutineScope, internal val reduced: Boolean = false) {
     internal val progress = Animatable(0f)
     internal var closing = false
         private set
 
     internal suspend fun open() {
-        if (!closing) progress.animateTo(1f, silk())
+        if (closing) return
+        if (reduced) progress.snapTo(1f) else progress.animateTo(1f, silk())
     }
 
     /** Fades the page out, then runs [then], which must remove it. Repeated calls are ignored. */
@@ -35,7 +37,7 @@ class PageMotion internal constructor(private val scope: CoroutineScope) {
         if (closing) return
         closing = true
         scope.launch {
-            progress.animateTo(0f, silk())
+            if (reduced) progress.snapTo(0f) else progress.animateTo(0f, silk())
             then()
         }
     }
@@ -44,7 +46,8 @@ class PageMotion internal constructor(private val scope: CoroutineScope) {
 @Composable
 internal fun rememberPageMotion(): PageMotion {
     val scope = rememberCoroutineScope()
-    return remember { PageMotion(scope) }
+    val reduced = LocalReducedMotion.current
+    return remember(reduced) { PageMotion(scope, reduced) }
 }
 
 /** Fade, plus (when [scaled]) a 96% to 100% settle from the centre. A closing page ignores touches. */
@@ -54,7 +57,7 @@ internal fun Modifier.pageMotion(motion: PageMotion, scaled: Boolean = true): Mo
     return graphicsLayer {
         val v = motion.progress.value.coerceIn(0f, 1f)
         alpha = v
-        if (scaled) {
+        if (scaled && !motion.reduced) {
             val s = 0.96f + 0.04f * v
             scaleX = s
             scaleY = s

@@ -3,7 +3,6 @@ package com.justagallery.app.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -44,7 +43,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.dp
 import android.Manifest
 import android.content.ContextWrapper
@@ -59,7 +57,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.app.Activity
 import android.app.PendingIntent
-import android.content.ClipData
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
@@ -97,9 +94,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.imageLoader
 import coil.memory.MemoryCache
-import com.justagallery.app.ui.theme.Cobalt
+import com.justagallery.app.ui.theme.LocalReducedMotion
+import com.justagallery.app.ui.theme.Sapphire
 import com.justagallery.app.ui.theme.LocalGlassConfig
 import com.justagallery.app.ui.theme.SurfaceStyle
+import android.content.ClipData
 
 /** Height of the 3-button or gesture bar. Some Android 10 tablets report 0 to Compose, so the window is asked too. */
 @Suppress("DEPRECATION")
@@ -127,8 +126,8 @@ fun Action(icon: ImageVector, label: String, tint: Color = LocalContentColor.cur
 // ---------------------------------------------------------------------------------------------------------------
 // Motion: one no-bounce spring for everything that floats, one short tween for everything that is pressed.
 
-/** Critically damped (no overshoot) spring for sheets, floating pills, dialogs and selection bars. */
-internal fun <T> flagshipSpring() = spring<T>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 450f)
+/** The one spring for sheets, floating pills, dialogs, tabs and selection bars: lively, with only a hint of settle. */
+internal fun <T> flagshipSpring() = spring<T>(dampingRatio = 0.85f, stiffness = 400f)
 
 /** Dips to [pressed] (98%) while the finger is down. Pass the same source to the clickable. */
 @Composable
@@ -151,8 +150,9 @@ internal fun Modifier.tactile(enabled: Boolean = true, onLongClick: (() -> Unit)
 /** Fades and scales in, without overshoot, the first time it is shown. */
 @Composable
 internal fun Modifier.springIn(from: Float = 0.96f): Modifier {
-    val t = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { t.animateTo(1f, flagshipSpring()) }
+    val reduced = LocalReducedMotion.current
+    val t = remember { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(Unit) { if (!reduced) t.animateTo(1f, flagshipSpring()) }
     return graphicsLayer {
         val v = t.value
         alpha = v.coerceIn(0f, 1f)
@@ -164,8 +164,9 @@ internal fun Modifier.springIn(from: Float = 0.96f): Modifier {
 /** Floats up from [rise] below and fades in with the flagship spring. For docks, bars and pills. */
 @Composable
 internal fun Modifier.riseIn(rise: Dp = 28.dp): Modifier {
-    val t = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { t.animateTo(1f, flagshipSpring()) }
+    val reduced = LocalReducedMotion.current
+    val t = remember { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(Unit) { if (!reduced) t.animateTo(1f, flagshipSpring()) }
     return graphicsLayer {
         val v = t.value
         alpha = v.coerceIn(0f, 1f)
@@ -195,7 +196,7 @@ fun TactileButton(
         colors = colors ?: ButtonDefaults.filledTonalButtonColors(), contentPadding = contentPadding,
         interactionSource = source, content = content)
     else Button(onClick, shaped, enabled, shape = RoundedCornerShape(16.dp),
-        colors = colors ?: ButtonDefaults.buttonColors(containerColor = Cobalt, contentColor = Color.White,
+        colors = colors ?: ButtonDefaults.buttonColors(containerColor = Sapphire, contentColor = Color.White,
             disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant), contentPadding = contentPadding,
         interactionSource = source, content = content)
@@ -282,7 +283,7 @@ fun ThumbImage(media: Media, modifier: Modifier = Modifier, px: Int = gridThumbP
         context.imageLoader.memoryCache?.get(MemoryCache.Key(thumbKey(media, px)))?.bitmap
     }
     val request = remember(media.uri, media.size, media.dateTaken, px) {
-        thumbRequest(context, media, px).newBuilder().crossfade(if (cached != null) 0 else 100).build()
+        thumbRequest(context, media, px)
     }
     val fallback = MaterialTheme.colorScheme.surfaceContainerHigh
     val placeholder: Painter = remember(cached, fallback) {
@@ -297,7 +298,7 @@ fun ThumbImage(media: Media, modifier: Modifier = Modifier, px: Int = gridThumbP
 }
 
 fun thumbRequest(context: Context, media: Media, px: Int = gridThumbPx(com.justagallery.app.data.Prefs.columns)): ImageRequest =
-    ImageRequest.Builder(context).data(Thumb(media, px)).size(px).allowHardware(true).crossfade(100).build()
+    ImageRequest.Builder(context).data(Thumb(media, px)).size(px).allowHardware(true).crossfade(false).build()
 
 tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -352,7 +353,7 @@ fun rememberRemoveOriginals(
 @Composable
 fun appSwitchColors(vault: Boolean = false): SwitchColors {
     val dark = MaterialTheme.colorScheme.background.luminance() <= 0.5f
-    val on = if (vault) Color(0xFFD4AF37) else Cobalt
+    val on = if (vault) Color(0xFFD4AF37) else Sapphire
     return if (dark) SwitchDefaults.colors(
         checkedThumbColor = Color(0xFFFFFFFF), checkedTrackColor = on, checkedBorderColor = on,
         uncheckedThumbColor = Color(0xFFCBD5E1), uncheckedTrackColor = Color(0xFF273244), uncheckedBorderColor = Color(0xFF64748B))
@@ -458,16 +459,14 @@ internal fun saveJpegToGallery(context: Context, bitmap: android.graphics.Bitmap
         }
         return uri
     }
-    val folder = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_PICTURES), "JustAGallery")
-        .apply { mkdirs() }
-    val file = java.io.File(folder, name)
+    val file = java.io.File(galleryFolder(), name)
     try {
         file.outputStream().use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, it)) }
     } catch (e: Throwable) {
         file.delete()
         throw e
     }
-    android.media.MediaScannerConnection.scanFile(context, arrayOf(file.path), arrayOf("image/jpeg"), null)
+    scanIntoGallery(context, file, "image/jpeg")
     return Uri.fromFile(file)
 }
 
@@ -493,17 +492,17 @@ internal fun rememberWriteGate(): (() -> Unit) -> Unit {
 }
 
 /**
- * A solid pill call-to-action: Save, Export, Restore, Delete Permanently. [color] is Electric Cobalt for every
+ * A solid pill call-to-action: Save, Export, Restore, Delete Permanently. [color] is Electric Sapphire for every
  * primary action and #EF4444 for destructive ones; the label and icon are always white. Disabled pills turn neutral.
  */
 @Composable
 fun CtaPill(
-    label: String, modifier: Modifier = Modifier, color: Color = Cobalt, icon: ImageVector? = null,
+    label: String, modifier: Modifier = Modifier, color: Color = Sapphire, icon: ImageVector? = null,
     enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit
 ) {
     val source = remember { MutableInteractionSource() }
     val ink = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-    Row(modifier.heightIn(min = 44.dp).pressScale(source).clip(CircleShape)
+    Row(modifier.heightIn(min = 48.dp).pressScale(source).clip(CircleShape)
         .background(if (enabled) color else MaterialTheme.colorScheme.surfaceContainerHighest)
         .clickable(source, LocalIndication.current, enabled = enabled && !busy, onClick = onClick)
         .padding(horizontal = 18.dp), Arrangement.Center, Alignment.CenterVertically) {
@@ -512,7 +511,19 @@ fun CtaPill(
             if (icon != null) Icon(icon, null, Modifier.size(18.dp), tint = ink)
             Text(label, Modifier.padding(start = if (icon != null) 6.dp else 0.dp), color = ink,
                 style = MaterialTheme.typography.labelLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 2, overflow = TextOverflow.Ellipsis) // wraps to a second line at large font sizes
         }
     }
+}
+
+/** The app's own folder in the public [type] directory (Pictures by default), created if it is missing. */
+internal fun galleryFolder(type: String = android.os.Environment.DIRECTORY_PICTURES, sub: String = ""): java.io.File {
+    val base = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(type), "JustAGallery")
+    return (if (sub.isEmpty()) base else java.io.File(base, sub)).apply { mkdirs() }
+}
+
+/** Tells the media store about a file just written, so it shows in Photos at once. */
+internal fun scanIntoGallery(context: android.content.Context, file: java.io.File, mime: String) {
+    android.media.MediaScannerConnection.scanFile(context, arrayOf(file.path), arrayOf(mime), null)
 }

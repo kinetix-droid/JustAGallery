@@ -12,6 +12,7 @@ import android.net.Uri
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
@@ -39,6 +40,31 @@ class MainActivity : FragmentActivity() {
         if (uri != null) { externalType = i?.type; external = uri }
     }
 
+    override fun onResume() {
+        super.onResume()
+        showBrandInRecents() // some launchers reset the task title when the app returns from the background
+    }
+
+    /**
+     * The home screen shows the short activity label ("JustAGallery"). The Recents card shows this task title instead:
+     * "JustAGallery by Kinetix Droid". Label only, so the system keeps the app icon and colour.
+     */
+    @Suppress("DEPRECATION")
+    private fun showBrandInRecents() {
+        setTaskDescription(android.app.ActivityManager.TaskDescription(getString(R.string.recents_title)))
+    }
+
+    /** Matches the window to the theme chosen in Settings, not only the system theme, so nothing flashes. */
+    private fun applyWindowBackground() {
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val darkNow = when (Prefs.theme) { "light" -> false; "oled", "dark" -> true; else -> systemDark }
+        window.setBackgroundDrawable(ColorDrawable(when {
+            darkNow && Prefs.oled -> 0xFF000000.toInt()
+            darkNow -> 0xFF0B0F17.toInt()
+            else -> 0xFFF8FAFC.toInt()
+        }))
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -51,19 +77,23 @@ class MainActivity : FragmentActivity() {
         val repo = (application as GalleryApp).repository
         // The saved list is read from Room in a few milliseconds, so the splash only waits for that, not for a scan
         val started = android.os.SystemClock.uptimeMillis()
+        // Android 10 and 11 have no system splash: while the list loads, the window keeps the emblem and
+        // "from Kinetix Droid" (splash_window_background), then switches to the theme colour below
+        val legacySplash = Build.VERSION.SDK_INT < 31 && !viewOnly
+        var legacySplashGone = false
         installSplashScreen().setKeepOnScreenCondition {
-            !viewOnly && !repo.loaded.value && android.os.SystemClock.uptimeMillis() - started < 1000 // never trap the user on the splash
+            val keep = !viewOnly && !repo.loaded.value && android.os.SystemClock.uptimeMillis() - started < 1000 // never trap the user on the splash
+            if (!keep && legacySplash && !legacySplashGone) {
+                legacySplashGone = true
+                applyWindowBackground()
+            }
+            keep
         }
         super.onCreate(savedInstanceState)
+        showBrandInRecents()
         enableEdgeToEdge()
-        // After the splash, match the window to the theme chosen in Settings (not only the system theme)
-        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val darkNow = when (Prefs.theme) { "light" -> false; "oled", "dark" -> true; else -> systemDark }
-        window.setBackgroundDrawable(ColorDrawable(when {
-            darkNow && Prefs.oled -> 0xFF000000.toInt()
-            darkNow -> 0xFF111317.toInt()
-            else -> 0xFFF7F8FA.toInt()
-        }))
+        if (legacySplash) window.setBackgroundDrawableResource(R.drawable.splash_window_background)
+        else applyWindowBackground()
         readIntent(intent)
         val model = ViewModelProvider(this)[GalleryViewModel::class.java]
         lifecycleScope.launch {

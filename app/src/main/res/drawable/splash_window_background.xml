@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cold-start window on Android 10 and 11: the app emblem in the centre and "from Kinetix Droid" near the bottom.
+     Android 12 and newer draw the system splash instead (see values-v31/themes.xml). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/window_bg" />
+    <item
+        android:width="160dp"
+        android:height="160dp"
+        android:gravity="center"
+        android:drawable="@drawable/ic_launcher_foreground" />
+    <item
+        android:width="200dp"
+        android:height="48dp"
+        android:bottom="56dp"
+        android:gravity="bottom|center_horizontal"
+        android:drawable="@drawable/splash_branding_kinetix" />
+</layer-list>

@@ -55,6 +55,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.viewinterop.AndroidView
@@ -159,7 +161,14 @@ fun Viewer(
                     if (drag == 0f) pivot = TransformOrigin(it.x / size.width, it.y / size.height)
                     zone = when { !video -> 0; it.x < size.width * 0.12f -> 1; it.x > size.width * 0.88f -> 2; else -> 0 }
                 },
-                onDragEnd = { if (drag > 260f) close() else settleBack() },
+                onDragEnd = {
+                    when {
+                        drag > 260f -> close()
+                        // A deliberate swipe up opens the Info sheet (date, size, camera and EXIF), like the gallery apps people know
+                        pulled < -170f && zone == 0 && !guest -> { info = true; settleBack() }
+                        else -> settleBack()
+                    }
+                },
                 onDragCancel = { settleBack() }
             ) { change, amount ->
                 change.consume()
@@ -455,7 +464,7 @@ private fun Video(
                                 scrubbing = it; touches++
                                 val now = SystemClock.uptimeMillis()
                                 if (now - lastSeek[0] >= 60L) { lastSeek[0] = now; player.seekTo((it * duration).toLong()) }
-                            }, Modifier.weight(1f).padding(horizontal = 6.dp),
+                            }, Modifier.weight(1f).padding(horizontal = 6.dp).semantics { contentDescription = "Seek" },
                             onValueChangeFinished = {
                                 player.setSeekParameters(SeekParameters.EXACT)
                                 scrubbing?.let { player.seekTo((it * duration).toLong()) }; scrubbing = null

@@ -7,13 +7,6 @@ import android.net.Uri
 import android.view.LayoutInflater
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -36,8 +29,6 @@ import com.justagallery.app.R
 import com.justagallery.app.data.Media
 import com.justagallery.app.data.Thumb
 import me.saket.telephoto.zoomable.coil.ZoomableAsyncImage
-import com.justagallery.app.ui.theme.Cobalt
-import com.justagallery.app.ui.theme.Danger
 
 /** Looks at deleted items before deciding: swipe between them, then restore or delete for good. */
 @Composable

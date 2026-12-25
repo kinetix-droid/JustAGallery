@@ -9,3 +9,10 @@ keystore.properties
 *.keystore
 *.apk
 *.aab
+
+# AI agent and workspace temporary files
+.claude/
+.gemini/
+.artifacts/
+scratch/
+

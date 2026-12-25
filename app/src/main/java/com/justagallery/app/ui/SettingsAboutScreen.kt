@@ -34,11 +34,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.justagallery.app.R
 import com.justagallery.app.data.Prefs
-import com.justagallery.app.ui.theme.Cobalt
+import com.justagallery.app.ui.theme.Sapphire
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -145,10 +144,10 @@ private fun Segmented(label: String, options: List<String>, selected: Int, onPic
         options.forEachIndexed { i, text ->
             SegmentedButton(selected == i, { onPick(i) }, SegmentedButtonDefaults.itemShape(i, options.size),
                 modifier = Modifier.heightIn(min = 48.dp),
-                colors = SegmentedButtonDefaults.colors(activeContainerColor = Cobalt, activeContentColor = Color.White,
-                    activeBorderColor = Cobalt),
+                colors = SegmentedButtonDefaults.colors(activeContainerColor = Sapphire, activeContentColor = Color.White,
+                    activeBorderColor = Sapphire),
                 icon = {}) { // no tick: the fill shows the choice and the label keeps its full width
-                Text(text, maxLines = 1, softWrap = false)
+                Text(text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -208,13 +207,13 @@ fun SettingsScreen(onClose: () -> Unit, onOpenVault: () -> Unit, onOpenBin: () -
                         themes.zip(listOf("System", "Light", "Dark", "OLED")).forEach { (key, label) ->
                             val on = Prefs.theme == key
                             val source = remember { MutableInteractionSource() }
-                            val fill by animateColorAsState(if (on) Cobalt else MaterialTheme.colorScheme.surfaceContainerHighest,
+                            val fill by animateColorAsState(if (on) Sapphire else MaterialTheme.colorScheme.surfaceContainerHighest,
                                 flagshipSpring(), label = "themeFill")
                             Surface({ Prefs.chooseTheme(key) }, Modifier.weight(1f).heightIn(min = 48.dp).pressScale(source),
                                 shape = CircleShape, color = fill, interactionSource = source,
                                 contentColor = if (on) Color.White else MaterialTheme.colorScheme.onSurface) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
+                                    Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                         }
@@ -315,13 +314,9 @@ private fun AboutCard() {
                 Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.3f; scaleY = 1.3f })
             }
             Column(Modifier.padding(start = 14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("JustAGallery", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("v$version", Modifier.padding(start = 8.dp).clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 10.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                }
-                Text("Developed by Kinetix Droid", style = MaterialTheme.typography.bodyMedium,
+                Text("JustAGallery", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("v$version • from Kinetix Droid", style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

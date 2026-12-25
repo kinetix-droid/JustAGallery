@@ -42,7 +42,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -52,14 +51,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.*
 import coil.imageLoader
 import com.justagallery.app.data.*
-import com.justagallery.app.ui.theme.Cobalt
+import com.justagallery.app.ui.theme.Sapphire
 import kotlinx.coroutines.*
 import java.text.SimpleDateFormat
 import java.util.*
@@ -112,6 +110,8 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
     var memoryOpen by remember { mutableStateOf<Int?>(null) }
     var gifPick by remember { mutableStateOf<List<Media>?>(null) }
     var statusesOpen by remember { mutableStateOf(false) }
+    // "collage" or "gif" while choosing photos for one of them: the grid then lists still images only, never videos
+    var pickKind by remember { mutableStateOf<String?>(null) }
     var burstOpen by remember { mutableStateOf<BurstGroup?>(null) }
     var binScanned by remember { mutableStateOf(false) }
     var purged by remember { mutableStateOf(false) }
@@ -133,7 +133,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
     val cameras by repo.cameras.collectAsStateWithLifecycle()
     val frontShots by repo.frontShots.collectAsStateWithLifecycle()
     val selecting = selectMode || picked.isNotEmpty()
-    fun clear() { picked = emptySet(); selectMode = false }
+    fun clear() { picked = emptySet(); selectMode = false; pickKind = null }
     fun openFolder(id: String) { folder = id }
 
     // Crop off: a staggered masonry layout with each photo in its natural shape (never in list view)
@@ -222,8 +222,8 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
         value = if (search == null) null else withContext(Dispatchers.Default) { buildSearchIndex(live, cameras) }
     }
     val activeChip = if (Prefs.chips) chip else "All"
-    val shown = remember(live, albums, binItems, favorites, search, index, folder, tab, activeChip, Prefs.virtualAlbums, frontShots) {
-        when {
+    val shown = remember(live, albums, binItems, favorites, search, index, folder, tab, activeChip, Prefs.virtualAlbums, frontShots, pickKind) {
+        val base = when {
             search != null -> index?.find(search).orEmpty()
             folder == "bin" -> binItems
             folder == "fav" -> live.filter { it.uri in favorites }
@@ -237,6 +237,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
             activeChip == "Documents" -> live.filter { isDocument(it) }
             activeChip == "Screenshots" -> live.filter { it.bucketName.contains("screenshot", true) }
             activeChip == "Videos" -> live.filter { it.isVideo }
+            activeChip == "Favorites" -> live.filter { it.uri in favorites }
             activeChip == "Recently Added" -> {
                 val since = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
                 live.filter { it.dateTaken >= since }
@@ -244,6 +245,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
             activeChip == "Large files" -> live.filter { it.size >= 50_000_000L }
             else -> live
         }
+        if (pickKind != null) base.filter { !it.isVideo } else base
     }
     // Date sorts group by month in strict time order. Other sorts show one flat list.
     val pageId = PageId(tab, folder, search != null)
@@ -436,8 +438,15 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                                     DropdownMenuItem({ Text("Add to album") }, { close { albumPick = picked } },
                                         enabled = picked.isNotEmpty())
                                     val stills = chosen.count { !it.isVideo }
-                                    if (chosen.size in 2..9 && stills == chosen.size)
-                                        DropdownMenuItem({ Text("Create collage") }, { close { collage = chosen } })
+                                    // A collage is made from photos only: videos in the selection are left out, and you are told
+                                    val collagePhotos = chosen.filter { !it.isVideo }
+                                    if (collagePhotos.size in 2..9)
+                                        DropdownMenuItem({ Text("Create collage") }, {
+                                            close {
+                                                if (collagePhotos.size < chosen.size) Pill.show("Collages use photos only, so videos were left out")
+                                                collage = collagePhotos
+                                            }
+                                        })
                                     if (chosen.size in 2..15 && stills == chosen.size)
                                         DropdownMenuItem({ Text("Create GIF") }, { close { gifPick = chosen } })
                                     DropdownMenuItem({ Text("Save as PDF") }, { close { savePdf(chosen) } }, enabled = stills > 0)
@@ -500,7 +509,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                 contentPadding = PaddingValues(start = 16.dp, end = 28.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(listOf("All", "Selfies", "Documents", "Screenshots", "Videos", "Recently Added", "Large files")) {
+                items(listOf("All", "Selfies", "Documents", "Screenshots", "Videos", "Favorites", "Recently Added", "Large files")) {
                     TactileChip(chip == it, it) { chip = it; clear(); scope.launch { photoState.scrollToItem(0); model.photoStaggered.scrollToItem(0) } }
                 }
             }
@@ -631,8 +640,12 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                     add(BarAction(Icons.Default.Share, "Share") { share(context, chosen) })
                     if (Build.VERSION.SDK_INT >= 29)
                         add(BarAction(Icons.AutoMirrored.Filled.DriveFileMove, "Move") { folderMode = true })
-                    if (chosen.size in 2..9 && chosen.all { !it.isVideo })
-                        add(BarAction(Icons.Default.Dashboard, "Collage") { collage = chosen })
+                    val collagePhotos = chosen.filter { !it.isVideo }
+                    if (collagePhotos.size in 2..9)
+                        add(BarAction(Icons.Default.Dashboard, "Collage") {
+                            if (collagePhotos.size < chosen.size) Pill.show("Collages use photos only, so videos were left out")
+                            collage = collagePhotos
+                        })
                     add(BarAction(Icons.Default.Delete, "Bin") { bin.toBin(chosen) })
                 }.map { action -> BarAction(action.icon, action.label) { if (chosen.isNotEmpty()) action.onClick() } })
             }
@@ -648,7 +661,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                 }
             }
             Box {
-                Box(Modifier.size(56.dp).clip(CircleShape).background(Cobalt)
+                Box(Modifier.size(56.dp).clip(CircleShape).background(Sapphire)
                     .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape).tactile { fabMenu = true }, Alignment.Center) {
                     Icon(Icons.Default.Add, "Create", Modifier.size(28.dp), tint = Color.White)
                 }
@@ -689,7 +702,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
     if (statusesOpen) WhatsAppStatusScreen { statusesOpen = false }
     burstOpen?.let { g -> BurstScreen(g, { index -> burstOpen = null; viewer = g.items to index }) { burstOpen = null } }
     if (toolsOpen) ToolsDialog({ toolsOpen = false }) { kind ->
-        toolsOpen = false; tab = 0; folder = null; query = null; clear(); selectMode = true
+        toolsOpen = false; tab = 0; folder = null; query = null; clear(); selectMode = true; pickKind = kind
         Pill.show(if (kind == "gif") "Pick 2–15 photos, then ⋮ › Create GIF" else "Pick 2–9 photos, then tap Collage")
     }
     }
@@ -699,13 +712,15 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
 @Composable
 private fun FloatingTopBar(onSearch: () -> Unit, menu: @Composable () -> Unit) {
     Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), Alignment.Center) {
-        Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().height(52.dp).glass(CircleShape),
+        // The pill is exactly as tall as its content (at least 52 dp). No child may use fillMaxHeight() here: the bar sits in
+        // a Scaffold slot whose height limit is the whole screen, so fillMaxHeight() would stretch the pill over the grid.
+        Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().glass(CircleShape),
             verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).tactile(onClick = onSearch).padding(start = 16.dp),
+            Row(Modifier.weight(1f).heightIn(min = 52.dp).clip(CircleShape).tactile(onClick = onSearch).padding(start = 16.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Search, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Default.Search, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = glassInk))
                 Text("Search photos, albums...", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = glassInk), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             menu()
             Spacer(Modifier.width(4.dp))
@@ -713,7 +728,7 @@ private fun FloatingTopBar(onSearch: () -> Unit, menu: @Composable () -> Unit) {
     }
 }
 
-/** Floating capsule: Photos | Albums | Search. The active tab is solid Electric Cobalt with a white icon and label. */
+/** Floating capsule: Photos | Albums | Search. The active tab is solid Electric Sapphire with a white icon and label. */
 @Composable
 private fun GlassNavPill(selected: Int, onPick: (Int) -> Unit) {
     val items = listOf("Photos" to Icons.Default.Home, "Albums" to Icons.Default.Menu, "Search" to Icons.Default.Search)
@@ -722,9 +737,9 @@ private fun GlassNavPill(selected: Int, onPick: (Int) -> Unit) {
             items.forEachIndexed { i, (label, icon) ->
                 val on = selected == i
                 val source = remember { MutableInteractionSource() }
-                val tint by animateColorAsState(if (on) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                val tint by animateColorAsState(if (on) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = glassInk),
                     flagshipSpring(), label = "navTint")
-                val fill by animateColorAsState(if (on) Cobalt else Color.Transparent, flagshipSpring(), label = "navFill")
+                val fill by animateColorAsState(if (on) Sapphire else Color.Transparent, flagshipSpring(), label = "navFill")
                 Column(Modifier.pressScale(source).clip(CircleShape).background(fill)
                     .clickable(source, LocalIndication.current) { onPick(i) }
                     .width(72.dp).heightIn(min = 52.dp).padding(vertical = 6.dp),
@@ -750,6 +765,7 @@ private fun emptyFor(chip: String, search: String?): Triple<ImageVector, String,
         "Photos and videos of 50 MB or more appear here")
     chip == "Videos" -> Triple(Icons.Default.Videocam, "No videos yet", "Videos on this device appear here")
     chip == "Screenshots" -> Triple(Icons.Default.Smartphone, "No screenshots yet", "Screenshots you take appear here")
+    chip == "Favorites" -> Triple(Icons.Default.Favorite, "No favorites yet", "Tap the heart in the viewer to add a photo here")
     chip == "Recently Added" -> Triple(Icons.Default.Schedule, "Nothing new this week",
         "Photos and videos from the last 7 days appear here")
     else -> Triple(Icons.Default.Image, "No photos or videos yet", "Photos and videos on this device appear here")

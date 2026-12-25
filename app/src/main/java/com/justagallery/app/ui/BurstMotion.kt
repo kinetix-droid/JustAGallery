@@ -170,9 +170,10 @@ internal fun BurstScreen(group: BurstGroup, onOpen: (Int) -> Unit, onClose: () -
                         Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { onOpen(index) }) {
                             AsyncImage(Uri.parse(m.uri), m.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(32.dp).clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.45f))
-                                .clickable { Prefs.chooseBurstBest(group.id, m.uri) }, Alignment.Center) {
+                            // 48 dp touch target around the 32 dp round button
+                            Box(Modifier.align(Alignment.TopEnd).size(48.dp)
+                                .clickable { Prefs.chooseBurstBest(group.id, m.uri) }.padding(8.dp).clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.45f)), Alignment.Center) {
                                 Icon(if (isBest) Icons.Default.Star else Icons.Outlined.StarBorder,
                                     if (isBest) "Best Shot" else "Make Best Shot", Modifier.size(20.dp),
                                     tint = if (isBest) Color(0xFFFFD54F) else Color.White)

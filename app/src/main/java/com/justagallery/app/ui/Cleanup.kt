@@ -192,7 +192,7 @@ fun CleanupScreen(items: List<Media>, bin: Bin, onClose: () -> Unit) {
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         listOf("Duplicates", "Large files", "Blurry").forEachIndexed { i, label ->
                             SegmentedButton(tab == i, { tab = i }, SegmentedButtonDefaults.itemShape(i, 3),
-                                modifier = Modifier.heightIn(min = 48.dp)) { Text(label, maxLines = 1, softWrap = false) }
+                                modifier = Modifier.heightIn(min = 48.dp)) { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                         }
                     }
                     LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {

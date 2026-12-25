@@ -2,11 +2,14 @@
 <!-- Single-colour silhouette for themed (monochrome) launcher icons -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M24.4,54a29.6,29.6 0,1 0,59.2 0a29.6,29.6 0,1 0,-59.2 0"
-        android:strokeColor="#FFFFFF" android:strokeWidth="2" />
-    <group>
-        <clip-path android:pathData="M54,54m-27.5,0a27.5,27.5 0,1 1,55 0a27.5,27.5 0,1 1,-55 0" />
-        <path android:fillColor="#FFFFFF" android:pathData="M65,43m-8.5,0a8.5,8.5 0,1 1,17 0a8.5,8.5 0,1 1,-17 0" />
-        <path android:fillColor="#FFFFFF" android:pathData="M14,92L40,46L50,63L70,52L86,70L100,92Z" />
+    <!-- Whole emblem scaled 1.15x around the exact centre (54,54): the rim ends at r = 35 of the 36 the circular mask keeps -->
+    <group android:scaleX="1.15" android:scaleY="1.15" android:pivotX="54" android:pivotY="54">
+        <path android:pathData="M24.4,54a29.6,29.6 0,1 0,59.2 0a29.6,29.6 0,1 0,-59.2 0"
+            android:strokeColor="#FFFFFF" android:strokeWidth="2" />
+        <group>
+            <clip-path android:pathData="M54,54m-27.5,0a27.5,27.5 0,1 1,55 0a27.5,27.5 0,1 1,-55 0" />
+            <path android:fillColor="#FFFFFF" android:pathData="M65,43m-8.5,0a8.5,8.5 0,1 1,17 0a8.5,8.5 0,1 1,-17 0" />
+            <path android:fillColor="#FFFFFF" android:pathData="M14,92L40,46L50,63L70,52L86,70L100,92Z" />
+        </group>
     </group>
 </vector>

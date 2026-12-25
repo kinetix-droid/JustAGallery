@@ -37,6 +37,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -160,10 +162,9 @@ internal object WhatsAppStatuses {
                     throw e
                 }
             } else {
-                val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "JustAGallery/Statuses").apply { mkdirs() }
-                val file = File(folder, f.name)
+                val file = File(galleryFolder(sub = "Statuses"), f.name)
                 checkNotNull(resolver.openInputStream(f.uri)).use { input -> file.outputStream().use { input.copyTo(it) } }
-                android.media.MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf(mime), null)
+                scanIntoGallery(context, file, mime)
             }
             true
         }.getOrDefault(false)
@@ -266,17 +267,20 @@ internal fun WhatsAppStatusScreen(onClose: () -> Unit) {
                             items(list, key = { it.uri.toString() }) { f ->
                                 val done = f.uri.toString() in saved
                                 Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { viewing = f }) {
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .semantics { contentDescription = if (f.video) "Status video" else "Status photo" }
+                                    .clickable { viewing = f }) {
                                     StatusThumb(f, Modifier.fillMaxSize())
                                     if (f.video) Icon(Icons.Default.PlayArrow, null, Modifier.align(Alignment.Center), tint = Color.White)
-                                    Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(36.dp).clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.55f))
+                                    // 48 dp touch target around the round save button
+                                    Box(Modifier.align(Alignment.BottomEnd).size(48.dp)
                                         .clickable(enabled = !done) {
                                             scope.launch {
                                                 if (WhatsAppStatuses.save(context, f)) { saved = saved + f.uri.toString(); Pill.show("Saved to Pictures/JustAGallery/Statuses") }
                                                 else Pill.show("Could not save this status")
                                             }
-                                        }, Alignment.Center) {
+                                        }.padding(6.dp).clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.55f)), Alignment.Center) {
                                         Icon(if (done) Icons.Default.Check else Icons.Default.Download, if (done) "Saved" else "Save",
                                             Modifier.size(20.dp), tint = Color.White)
                                     }

@@ -11,7 +11,6 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -222,10 +221,9 @@ private fun saveGif(context: Context, bytes: ByteArray): Uri {
         }
         return uri
     }
-    val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "JustAGallery").apply { mkdirs() }
-    val file = File(folder, name)
+    val file = File(galleryFolder(), name)
     file.writeBytes(bytes)
-    android.media.MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf("image/gif"), null)
+    scanIntoGallery(context, file, "image/gif")
     return Uri.fromFile(file)
 }
 
@@ -257,7 +255,7 @@ internal fun GifDialog(items: List<Media>, onClose: () -> Unit, onSaved: () -> U
                         scope.launch {
                             val result = withContext(Dispatchers.Default) {
                                 runCatching {
-                                    val first = decodeUpright(context, Uri.parse(ordered[0].uri), GIF_EDGE)!!
+                                    val first = checkNotNull(decodeUpright(context, Uri.parse(ordered[0].uri), GIF_EDGE))
                                     val k = GIF_EDGE.toFloat() / maxOf(first.width, first.height)
                                     val w = (first.width * k).roundToInt().coerceAtLeast(16)
                                     val h = (first.height * k).roundToInt().coerceAtLeast(16)

@@ -1,5 +1,8 @@
 <resources>
+    <!-- Home screen icon, App Info and the widget picker -->
     <string name="app_name">JustAGallery</string>
+    <!-- The title of the Android Recents card -->
+    <string name="recents_title">JustAGallery by Kinetix Droid</string>
     <string name="widget_photo">Photo from your gallery</string>
     <string name="widget_empty">Favorite a photo, or take photos on today’s date, to see them here</string>
     <string name="widget_description">Rotating photos from your Favorites and On this day</string>

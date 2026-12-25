@@ -18,8 +18,8 @@ android {
         applicationId = "com.justagallery.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "2.0"
+        versionCode = 7
+        versionName = "2.1"
     }
     signingConfigs {
         if (!releaseKey.isEmpty) create("release") {

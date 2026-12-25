@@ -38,7 +38,7 @@ fun Slideshow(items: List<Media>, onClose: () -> Unit) {
             onDispose { view.keepScreenOn = false }
         }
         val currentItem = items.getOrNull(index % items.size) ?: return@FullScreen
-        Crossfade(currentItem, Modifier.fillMaxSize().background(Color.Black).clickable(onClick = close),
+        Crossfade(currentItem, Modifier.fillMaxSize().background(Color.Black).clickable(onClickLabel = "Stop slideshow", onClick = close),
             animationSpec = tween(600), label = "slide") {
             AsyncImage(Uri.parse(it.uri), it.name, Modifier.fillMaxSize())
         }

@@ -25,20 +25,16 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.justagallery.app.ui.theme.Cobalt
-import kotlin.math.roundToInt
+import com.justagallery.app.ui.theme.Sapphire
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -53,10 +49,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.justagallery.app.data.Media
@@ -65,6 +63,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 // Offline collage maker. Pure Android Canvas, no library.
 
@@ -101,7 +100,7 @@ internal enum class CollageLayout(val label: String, val cells: List<FloatArray>
 internal enum class CollageFrame(val label: String, vararg val colors: Int) {
     White("Pure White", 0xFFFFFFFF.toInt()),
     Oled("True OLED Black", 0xFF000000.toInt()),
-    Obsidian("Obsidian Slate", 0xFF1A1D24.toInt()),
+    Obsidian("Obsidian Slate", 0xFF131926.toInt()),
     Alabaster("Warm Alabaster", 0xFFF3EEE4.toInt()),
     Gold("Champagne Gold", 0xFFE8D48A.toInt(), 0xFFD4AF37.toInt(), 0xFFB48F2A.toInt()),
     Sapphire("Sapphire Gradient", 0xFF1E3A8A.toInt(), 0xFF3B82F6.toInt(), 0xFF60A5FA.toInt());
@@ -219,7 +218,9 @@ private fun handlePoints(r: RectF): List<Offset> = listOf(
  * move the selected photo inside its cell; a corner handle zooms it, an edge handle moves it along that edge.
  */
 @Composable
-internal fun CollageStudio(items: List<Media>, onClose: () -> Unit, onSaved: () -> Unit) {
+internal fun CollageStudio(picked: List<Media>, onClose: () -> Unit, onSaved: () -> Unit) {
+    // Photos only: a video cannot be a collage cell, so any that reach the studio are dropped here as well
+    val items = remember(picked) { picked.filter { !it.isVideo } }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val uris = remember(items) { items.map { it.uri } }
@@ -323,7 +324,7 @@ internal fun CollageStudio(items: List<Media>, onClose: () -> Unit, onSaved: () 
                     val ink = LocalContentColor.current
                     Action(Icons.AutoMirrored.Filled.Undo, "Undo", ink.copy(alpha = if (undoStack.isNotEmpty()) 1f else 0.35f)) { undo() }
                     Action(Icons.AutoMirrored.Filled.Redo, "Redo", ink.copy(alpha = if (redoStack.isNotEmpty()) 1f else 0.35f)) { redo() }
-                    CtaPill("Save", Modifier.padding(start = 4.dp, end = 12.dp).height(40.dp), enabled = preview != null,
+                    CtaPill("Save", Modifier.padding(start = 4.dp, end = 12.dp).heightIn(min = 48.dp), enabled = preview != null,
                         busy = saving) { gate { save() } }
                 }
                 // Interactive canvas
@@ -406,12 +407,12 @@ internal fun CollageStudio(items: List<Media>, onClose: () -> Unit, onSaved: () 
                             val s = state
                             val cells = collageCells(s.layout, size.width, size.height, gapFor(s.spacing, size.width), marginFor(s.margin, size.width))
                             cells.getOrNull(selected)?.let { r ->
-                                drawRoundRect(Cobalt, Offset(r.left, r.top), Size(r.width(), r.height()),
+                                drawRoundRect(Sapphire, Offset(r.left, r.top), Size(r.width(), r.height()),
                                     androidx.compose.ui.geometry.CornerRadius(s.radius * 0.08f * size.width),
                                     style = Stroke(3.dp.toPx()))
                                 handlePoints(r).forEach { p ->
                                     drawCircle(Color.White, 7.dp.toPx(), p)
-                                    drawCircle(Cobalt, 7.dp.toPx(), p, style = Stroke(2.dp.toPx()))
+                                    drawCircle(Sapphire, 7.dp.toPx(), p, style = Stroke(2.dp.toPx()))
                                 }
                             }
                         }
@@ -445,7 +446,7 @@ internal fun CollageStudio(items: List<Media>, onClose: () -> Unit, onSaved: () 
                                     Column(Modifier.width(78.dp).clip(RoundedCornerShape(14.dp)).tactile { commit(state.copy(frame = option)) }.padding(vertical = 4.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Box(Modifier.size(44.dp).clip(CircleShape).background(option.brush())
-                                            .border(if (on) 3.dp else 1.dp, if (on) Cobalt else MaterialTheme.colorScheme.outlineVariant, CircleShape))
+                                            .border(if (on) 3.dp else 1.dp, if (on) Sapphire else MaterialTheme.colorScheme.outlineVariant, CircleShape))
                                         Text(option.label, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                             fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 2, lineHeight = 13.sp)
                                     }
@@ -459,7 +460,7 @@ internal fun CollageStudio(items: List<Media>, onClose: () -> Unit, onSaved: () 
                                     state.order.take(state.layout.slots).forEachIndexed { cell, photo ->
                                         val on = selected == cell
                                         Box(Modifier.size(60.dp).clip(RoundedCornerShape(12.dp))
-                                            .border(if (on) 3.dp else 1.dp, if (on) Cobalt else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                                            .border(if (on) 3.dp else 1.dp, if (on) Sapphire else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
                                             .tactile { tapCell(cell) }) {
                                             items.getOrNull(photo)?.let { ThumbImage(it, Modifier.fillMaxSize()) }
                                             Text("${cell + 1}", Modifier.align(Alignment.BottomStart).padding(4.dp).clip(CircleShape)
@@ -475,12 +476,13 @@ internal fun CollageStudio(items: List<Media>, onClose: () -> Unit, onSaved: () 
                         Row(Modifier.padding(5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             CollageTab.entries.forEach { option ->
                                 val on = tab == option
-                                val tint = if (on) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                Column(Modifier.weight(1f).clip(CircleShape).background(if (on) Cobalt else Color.Transparent)
+                                val tint = if (on) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = glassInk)
+                                Column(Modifier.weight(1f).clip(CircleShape).background(if (on) Sapphire else Color.Transparent)
                                     .tactile { tab = option }.heightIn(min = 52.dp).padding(vertical = 6.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                     Icon(option.icon, null, Modifier.size(20.dp), tint = tint)
-                                    Text(option.label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1, softWrap = false)
+                                    Text(option.label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1, softWrap = false,
+                                        overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -499,18 +501,19 @@ internal fun CollageStudio(items: List<Media>, onClose: () -> Unit, onSaved: () 
 private fun StudioSlider(label: String, value: Float, readout: String, onChange: (Float) -> Unit, onDone: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(104.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Slider(value, onChange, Modifier.weight(1f), valueRange = 0f..1f, onValueChangeFinished = onDone,
-            colors = SliderDefaults.colors(thumbColor = Cobalt, activeTrackColor = Cobalt))
+        Slider(value, onChange, Modifier.weight(1f).semantics { contentDescription = label; stateDescription = readout },
+            valueRange = 0f..1f, onValueChangeFinished = onDone,
+            colors = SliderDefaults.colors(thumbColor = Sapphire, activeTrackColor = Sapphire))
         Text(readout, Modifier.width(56.dp), style = MaterialTheme.typography.labelMedium, textAlign = androidx.compose.ui.text.style.TextAlign.End,
             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
 
-/** A ratio pill: solid Electric Cobalt with white text when active. */
+/** A ratio pill: solid Electric Sapphire with white text when active. */
 @Composable
 internal fun ChoicePill(label: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(modifier.height(48.dp).clip(CircleShape).background(if (on) Cobalt else MaterialTheme.colorScheme.surfaceContainerHigh)
-        .border(1.dp, if (on) Cobalt else MaterialTheme.colorScheme.outlineVariant, CircleShape).tactile(onClick = onClick),
+    Box(modifier.heightIn(min = 48.dp).clip(CircleShape).background(if (on) Sapphire else MaterialTheme.colorScheme.surfaceContainerHigh)
+        .border(1.dp, if (on) Sapphire else MaterialTheme.colorScheme.outlineVariant, CircleShape).tactile(onClick = onClick),
         Alignment.Center) {
         Text(label, color = if (on) Color.White else MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -521,9 +524,9 @@ internal fun ChoicePill(label: String, on: Boolean, modifier: Modifier = Modifie
 @Composable
 private fun LayoutChip(layout: CollageLayout, on: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
-    val ink = if (on) Cobalt else MaterialTheme.colorScheme.onSurfaceVariant
+    val ink = if (on) Sapphire else MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.width(88.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-        .border(if (on) 2.dp else 1.dp, if (on) Cobalt else MaterialTheme.colorScheme.outlineVariant, shape)
+        .border(if (on) 2.dp else 1.dp, if (on) Sapphire else MaterialTheme.colorScheme.outlineVariant, shape)
         .tactile(onClick = onClick).padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ComposeCanvas(Modifier.size(40.dp)) {
