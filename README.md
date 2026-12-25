@@ -18,7 +18,7 @@ A fast, lightweight (~5.4 MB) Android photo and video gallery built with Jetpack
 
 ## Download
 
-Grab the latest signed APK from [GitHub Releases](https://github.com). Requires Android 10 (API 29) or newer.
+Grab the latest signed APK from [GitHub Releases](https://github.com). Requires Android 10 (API 29) or newer. You can also track and auto-update releases using [Obtainium](https://github.com) with this repository URL.
 
 ## Build from source
 
@@ -31,4 +31,5 @@ cd JustAGallery
 ## License
 
 MIT License — built by [Kinetix Droid](https://github.com).
+
 
