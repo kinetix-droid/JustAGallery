@@ -1,1 +1,1 @@
-100% offline, zero-permission Android gallery with AES-256 Vault & editors.
+﻿A fast, 5.4 MB offline Android gallery with an AES-256 Vault, photo editor, and video trimmer.
