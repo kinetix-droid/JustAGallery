@@ -23,10 +23,12 @@ Grab the latest signed APK from [GitHub Releases](https://github.com). Requires 
 ## Build from source
 
 ```bash
-git clone https://github.comcd JustAGallery
+git clone https://github.com
+cd JustAGallery
 ./gradlew assembleRelease
 ```
 
 ## License
 
 MIT License — built by [Kinetix Droid](https://github.com).
+
