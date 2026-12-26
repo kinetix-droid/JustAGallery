@@ -227,7 +227,7 @@ private fun saveGif(context: Context, bytes: ByteArray): Uri {
     return Uri.fromFile(file)
 }
 
-/** Make a looping GIF from 2 to 15 photos, oldest first, at a speed you choose. Runs entirely on the device. */
+/** Make a looping GIF from 2 to 10 photos, oldest first, at a speed you choose. Runs entirely on the device. */
 @Composable
 internal fun GifDialog(items: List<Media>, onClose: () -> Unit, onSaved: () -> Unit) {
     val context = LocalContext.current
@@ -271,7 +271,7 @@ internal fun GifDialog(items: List<Media>, onClose: () -> Unit, onSaved: () -> U
                             else Pill.show("Could not create the GIF")
                         }
                     }
-                }, enabled = !working && ordered.size in 2..15) { Text(if (working) "Creating…" else "Create GIF") }
+                }, enabled = !working && ordered.size in 2..10) { Text(if (working) "Creating…" else "Create GIF") }
             }
         }
     }

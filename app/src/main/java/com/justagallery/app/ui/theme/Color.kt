@@ -76,7 +76,7 @@ val OledContainerHighest = Color(0xFF1B212B)
 val OledSurfaceVariant = Color(0xFF131820)
 
 /** The Vault's champagne gold, shared so accents elsewhere can echo it. */
-val VaultGold = Color(0xFFD4AF37)
+val VaultBlue = Color(0xFF4F8EF7)
 
 /** One Utilities row on Albums: a round badge colour and the ink that sits on it (both pairs are at least 4.7:1). */
 class CardTint(val badge: Color, val onBadge: Color = Color.White)
@@ -84,7 +84,7 @@ class CardTint(val badge: Color, val onBadge: Color = Color.White)
 object ShortcutTints {
     val Favorites = CardTint(Color(0xFFE11D48))
     val Bin = CardTint(Amber, BadgeInk)
-    val Vault = CardTint(VaultGold, BadgeInk)
+    val Vault = CardTint(VaultBlue, BadgeInk)
     val Status = CardTint(Emerald, BadgeInk)
     val Cleanup = CardTint(Sapphire)
     val Tools = CardTint(Color(0xFF7C3AED))

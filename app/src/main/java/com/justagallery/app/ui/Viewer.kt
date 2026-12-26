@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Kinetix Droid — JustAGallery (MIT License)
 @file:OptIn(ExperimentalMaterial3Api::class, androidx.media3.common.util.UnstableApi::class)
 @file:Suppress("UnsafeOptInUsageError")
 @file:android.annotation.SuppressLint("NewApi")
@@ -31,6 +32,7 @@ import kotlinx.coroutines.delay
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.drawBehind
@@ -74,11 +76,12 @@ import com.justagallery.app.data.*
 import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.coil.ZoomableAsyncImage
 import java.util.Date
+import androidx.compose.ui.graphics.asImageBitmap
 
 @Composable
 fun Viewer(
     items: List<Media>, start: Int, favorites: Set<String>, repo: MediaRepository, bin: Bin,
-    vault: (List<Media>) -> Unit, onClose: () -> Unit
+    vault: (List<Media>) -> Unit, rename: (List<Media>) -> Unit, onClose: () -> Unit
 ) {
     if (items.isEmpty()) return
     val context = LocalContext.current
@@ -93,6 +96,9 @@ fun Viewer(
     var guest by remember { mutableStateOf(false) }
     var resizing by remember { mutableStateOf<Media?>(null) }
     val levels = rememberLevels()
+    // Bumped after a rotation, so the page is decoded again instead of coming from the cache
+    val revisions = remember { mutableStateMapOf<String, Int>() }
+    val rotate = rememberRotator { revisions[it.uri] = (revisions[it.uri] ?: 0) + 1 }
     val savePdf = rememberPdfExporter()
     val printPhotos = rememberPrinter()
     val tick = rememberHapticTick()
@@ -207,13 +213,21 @@ fun Viewer(
                 else -> {
                 val live = rememberMotion(m, page == pager.settledPage)
                 Box(Modifier.fillMaxSize().motionHold(live.clip != null && !guest) { live.holding = it }) {
-                    // Screen-sized decode right away; the full photo is added once this page has settled
-                    val quick = remember(m.uri) {
-                        ImageRequest.Builder(context).data(Uri.parse(m.uri)).size(1280).crossfade(true).build()
+                    val revision = revisions[m.uri] ?: 0
+                    // A just-saved file can still have no size in the media store, or fail to load: decode it directly
+                    var failed by remember(m.uri, revision) { mutableStateOf(false) }
+                    if (failed || ((m.width <= 0 || m.height <= 0) && revision == 0)) {
+                        DirectPhoto(m, Modifier.fillMaxSize().clickable { if (!guest) bars = !bars })
+                    } else key(revision) {
+                        // Screen-sized decode right away; the full photo is added once this page has settled
+                        val quick = remember {
+                            ImageRequest.Builder(context).data(Uri.parse(m.uri)).size(1280)
+                                .memoryCacheKey("view:${m.uri}:$revision").crossfade(true).build()
+                        }
+                        AsyncImage(quick, null, Modifier.fillMaxSize(), onError = { failed = true })
+                        if (page == pager.settledPage) ZoomableAsyncImage(Uri.parse(m.uri), m.name,
+                            Modifier.fillMaxSize(), onClick = { if (!guest) bars = !bars })
                     }
-                    AsyncImage(quick, null, Modifier.fillMaxSize())
-                    if (page == pager.settledPage) ZoomableAsyncImage(Uri.parse(m.uri), m.name,
-                        Modifier.fillMaxSize(), onClick = { if (!guest) bars = !bars })
                     MotionPlayback(live, Modifier.fillMaxSize())
                     if (live.clip != null && page == pager.settledPage && !live.holding && barsShown && !guest)
                         Text("Motion photo • hold to play", Modifier.align(Alignment.BottomCenter).navBarSafe().padding(bottom = 132.dp)
@@ -247,7 +261,8 @@ fun Viewer(
                         DropdownMenuItem({ Text("Move to Vault") }, { more = false; vault(listOf(current)) })
                         DropdownMenuItem({ Text("Info") }, { more = false; info = true })
                         if (!current.isVideo && current.mimeType != "image/gif")
-                            DropdownMenuItem({ Text("Resize") }, { more = false; resizing = current })
+                            DropdownMenuItem({ Text("Compress / Resize") }, { more = false; resizing = current })
+                        DropdownMenuItem({ Text("Rename") }, { more = false; rename(listOf(current)) })
                         DropdownMenuItem({ Text("Guest Mode") }, { more = false; bars = false; guest = true })
                         DropdownMenuItem({ Text("Slideshow") }, {
                             more = false
@@ -287,9 +302,6 @@ fun Viewer(
                 .navBarSafe().padding(horizontal = 16.dp, vertical = 12.dp), Alignment.Center) {
                 LiquidGlassSurface(Modifier.widthIn(max = 420.dp).fillMaxWidth(), CircleShape, forceDark = true) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        Action(Icons.Default.Share, "Share", Color.White) { share(context, listOf(current)) }
-                        if (current.isVideo) Action(Icons.Default.ContentCut, "Trim", Color.White) { trimming = current }
-                        else Action(Icons.Default.Edit, "Edit", Color.White) { editing = current }
                         val liked = current.uri in favorites
                         Action(if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             if (liked) "Remove from Favorites" else "Add to Favorites", Color.White) {
@@ -300,6 +312,12 @@ fun Viewer(
                                 Pill.show(if (liked) "Removed from Favorites" else "Added to Favorites")
                             }
                         }
+                        if (canRotate(current)) Action(Icons.AutoMirrored.Filled.RotateRight, "Rotate 90°", Color.White) {
+                            rotate(current)
+                        }
+                        if (current.isVideo) Action(Icons.Default.ContentCut, "Trim", Color.White) { trimming = current }
+                        else Action(Icons.Default.Edit, "Edit", Color.White) { editing = current }
+                        Action(Icons.Default.Share, "Share", Color.White) { share(context, listOf(current)) }
                         Action(Icons.Default.Delete, "Move to Bin", Color.White) { bin.toBin(listOf(current)) }
                     }
                 }
@@ -315,6 +333,24 @@ fun Viewer(
     editing?.let { EditorScreen(it) { editing = null } }
     trimming?.let { TrimScreen(it) { trimming = null } }
     if (slides.isNotEmpty()) Slideshow(slides) { slides = emptyList() }
+}
+
+/** Fallback picture for a file Coil or the media store cannot describe yet: decoded from its address, then its path. */
+@Composable
+private fun DirectPhoto(m: Media, modifier: Modifier) {
+    val context = LocalContext.current
+    val bitmap by produceState<android.graphics.Bitmap?>(null, m.uri) {
+        value = withContext(Dispatchers.IO) {
+            decodeUpright(context, Uri.parse(m.uri), 2560)
+                ?: m.path.takeIf { it.isNotEmpty() }?.let { decodeUpright(context, Uri.fromFile(java.io.File(it)), 2560) }
+        }
+    }
+    Box(modifier, Alignment.Center) {
+        bitmap?.let {
+            androidx.compose.foundation.Image(it.asImageBitmap(), m.name, Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+        } ?: CircularProgressIndicator(color = Color.White)
+    }
 }
 
 private fun openWith(context: android.content.Context, m: Media, action: String) {

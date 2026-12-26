@@ -1,0 +1,1 @@
+Fixes the unexpected exit to home, adds a collage/GIF picker, rotate, photo compression, Vault sharing and a Sapphire Vault.

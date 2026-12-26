@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Kinetix Droid — JustAGallery (MIT License)
 @file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 
 package com.justagallery.app.ui
@@ -110,8 +111,10 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
     var memoryOpen by remember { mutableStateOf<Int?>(null) }
     var gifPick by remember { mutableStateOf<List<Media>?>(null) }
     var statusesOpen by remember { mutableStateOf(false) }
-    // "collage" or "gif" while choosing photos for one of them: the grid then lists still images only, never videos
+    // "collage" or "gif" while the dedicated photo picker is open
     var pickKind by remember { mutableStateOf<String?>(null) }
+    var shrink by remember { mutableStateOf(emptyList<Media>()) }
+    var exitArmed by remember { mutableStateOf(false) }
     var burstOpen by remember { mutableStateOf<BurstGroup?>(null) }
     var binScanned by remember { mutableStateOf(false) }
     var purged by remember { mutableStateOf(false) }
@@ -133,7 +136,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
     val cameras by repo.cameras.collectAsStateWithLifecycle()
     val frontShots by repo.frontShots.collectAsStateWithLifecycle()
     val selecting = selectMode || picked.isNotEmpty()
-    fun clear() { picked = emptySet(); selectMode = false; pickKind = null }
+    fun clear() { picked = emptySet(); selectMode = false }
     fun openFolder(id: String) { folder = id }
 
     // Crop off: a staggered masonry layout with each photo in its natural shape (never in list view)
@@ -222,8 +225,8 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
         value = if (search == null) null else withContext(Dispatchers.Default) { buildSearchIndex(live, cameras) }
     }
     val activeChip = if (Prefs.chips) chip else "All"
-    val shown = remember(live, albums, binItems, favorites, search, index, folder, tab, activeChip, Prefs.virtualAlbums, frontShots, pickKind) {
-        val base = when {
+    val shown = remember(live, albums, binItems, favorites, search, index, folder, tab, activeChip, Prefs.virtualAlbums, frontShots) {
+        when {
             search != null -> index?.find(search).orEmpty()
             folder == "bin" -> binItems
             folder == "fav" -> live.filter { it.uri in favorites }
@@ -245,7 +248,6 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
             activeChip == "Large files" -> live.filter { it.size >= 50_000_000L }
             else -> live
         }
-        if (pickKind != null) base.filter { !it.isVideo } else base
     }
     // Date sorts group by month in strict time order. Other sorts show one flat list.
     val pageId = PageId(tab, folder, search != null)
@@ -368,7 +370,11 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                         )
     }
 
-    BackHandler(selecting || search != null || folder != null || tab == 1) {
+    // At the Photos grid, one stray Back (such as a double tap while closing a page) never leaves the app
+    val atRoot = !selecting && search == null && folder == null && tab == 0
+    LaunchedEffect(exitArmed) { if (exitArmed) { delay(2000); exitArmed = false } }
+    BackHandler(atRoot && !exitArmed) { exitArmed = true; Pill.show("Press Back again to exit") }
+    BackHandler(!atRoot) {
         when {
             selecting -> clear()
             search != null -> query = null
@@ -430,7 +436,11 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                                 Action(Icons.Default.MoreVert, "More") { overflow = true }
                                 AppDropdownMenu(overflow, { overflow = false }) {
                                     fun close(then: () -> Unit) { overflow = false; then() }
-                                    DropdownMenuItem({ Text("Rename") }, { close { rename(chosen) } }, enabled = chosen.isNotEmpty())
+                                    DropdownMenuItem({ Text(if (chosen.size > 1) "Batch rename" else "Rename") }, { close { rename(chosen) } },
+                                        enabled = chosen.isNotEmpty())
+                                    DropdownMenuItem({ Text("Compress / Resize") },
+                                        { close { shrink = chosen.filter { !it.isVideo && it.mimeType != "image/gif" } } },
+                                        enabled = chosen.any { !it.isVideo && it.mimeType != "image/gif" })
                                     if (Build.VERSION.SDK_INT >= 29) DropdownMenuItem({ Text("Copy to") },
                                         { close { folderMode = false } }, enabled = chosen.isNotEmpty())
                                     DropdownMenuItem({ Text("Move to Vault") }, { close { moveToVault(chosen) } },
@@ -447,7 +457,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                                                 collage = collagePhotos
                                             }
                                         })
-                                    if (chosen.size in 2..15 && stills == chosen.size)
+                                    if (chosen.size in 2..10 && stills == chosen.size)
                                         DropdownMenuItem({ Text("Create GIF") }, { close { gifPick = chosen } })
                                     DropdownMenuItem({ Text("Save as PDF") }, { close { savePdf(chosen) } }, enabled = stills > 0)
                                     DropdownMenuItem({ Text("Print") }, { close { printPhotos(chosen) } }, enabled = stills > 0)
@@ -674,6 +684,10 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                     }, leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) })
                     DropdownMenuItem({ Text("New album") }, { fabMenu = false; albumPick = emptySet() },
                         leadingIcon = { Icon(Icons.Default.CreateNewFolder, null) })
+                    DropdownMenuItem({ Text("Create collage") }, { fabMenu = false; pickKind = "collage" },
+                        leadingIcon = { Icon(Icons.Default.Dashboard, null) })
+                    DropdownMenuItem({ Text("Create GIF") }, { fabMenu = false; pickKind = "gif" },
+                        leadingIcon = { Icon(Icons.Default.Gif, null) })
                     DropdownMenuItem({ Text("Select photos") }, { fabMenu = false; tab = 0; query = null; selectMode = true },
                         leadingIcon = { Icon(Icons.Default.CheckCircle, null) })
                 }
@@ -687,7 +701,7 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
                 color = MaterialTheme.colorScheme.onSurface)
         }
     }
-    open?.let { Viewer(it.first, it.second, favorites, repo, bin, moveToVault) { viewer = null } }
+    open?.let { Viewer(it.first, it.second, favorites, repo, bin, moveToVault, rename) { viewer = null } }
     binView?.let { BinViewer(binItems, it, bin) { binView = null } }
     if (cleanup) CleanupScreen(live, bin) { cleanup = false }
     if (viewType) {
@@ -697,13 +711,20 @@ fun GalleryScreen(repo: MediaRepository, model: com.justagallery.app.GalleryView
     }
     albumPick?.let { uris -> AlbumPicker(uris, { albumPick = null }) { albumPick = null; clear() } }
     collage?.let { items -> CollageStudio(items, { collage = null }) { collage = null; clear(); refresh() } }
+    if (shrink.isNotEmpty()) {
+        if (shrink.size == 1) ResizeDialog(shrink[0]) { shrink = emptyList(); clear(); refresh() }
+        else BatchResizeDialog(shrink) { shrink = emptyList(); clear(); refresh() }
+    }
     memoryOpen?.let { start -> MemoriesViewer(memories, start) { memoryOpen = null } }
     gifPick?.let { items -> GifDialog(items, { gifPick = null }) { gifPick = null; clear(); refresh() } }
     if (statusesOpen) WhatsAppStatusScreen { statusesOpen = false }
     burstOpen?.let { g -> BurstScreen(g, { index -> burstOpen = null; viewer = g.items to index }) { burstOpen = null } }
-    if (toolsOpen) ToolsDialog({ toolsOpen = false }) { kind ->
-        toolsOpen = false; tab = 0; folder = null; query = null; clear(); selectMode = true; pickKind = kind
-        Pill.show(if (kind == "gif") "Pick 2–15 photos, then ⋮ › Create GIF" else "Pick 2–9 photos, then tap Collage")
+    if (toolsOpen) ToolsDialog({ toolsOpen = false }) { kind -> toolsOpen = false; clear(); pickKind = kind }
+    pickKind?.let { kind ->
+        CollagePicker(live, kind == "gif", { pickKind = null }) { items ->
+            pickKind = null
+            if (kind == "gif") gifPick = items else collage = items
+        }
     }
     }
 }

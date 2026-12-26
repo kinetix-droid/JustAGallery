@@ -25,6 +25,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.justagallery.app.data.Media
+import com.justagallery.app.data.decodeUpright
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -48,8 +49,8 @@ private fun shownSize(context: Context, uri: Uri): IntSize? = runCatching {
 }.getOrNull()
 
 @Suppress("DEPRECATION")
-private fun saveResized(context: Context, bitmap: Bitmap, png: Boolean) {
-    val name = "Resized_${System.currentTimeMillis()}.${if (png) "png" else "jpg"}"
+private fun saveResized(context: Context, bitmap: Bitmap, png: Boolean, quality: Int) {
+    val name = "Resized_${System.nanoTime()}.${if (png) "png" else "jpg"}"
     val type = if (png) "image/png" else "image/jpeg"
     val format = if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
     if (Build.VERSION.SDK_INT >= 29) {
@@ -62,7 +63,7 @@ private fun saveResized(context: Context, bitmap: Bitmap, png: Boolean) {
         }
         val target = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
         try {
-            checkNotNull(resolver.openOutputStream(target)).use { check(bitmap.compress(format, 95, it)) }
+            checkNotNull(resolver.openOutputStream(target)).use { check(bitmap.compress(format, quality, it)) }
             resolver.update(target, ContentValues().apply { put("is_pending", 0) }, null, null)
         } catch (e: Throwable) {
             resolver.delete(target, null, null)
@@ -71,7 +72,7 @@ private fun saveResized(context: Context, bitmap: Bitmap, png: Boolean) {
     } else {
         val file = File(galleryFolder(), name)
         try {
-            file.outputStream().use { check(bitmap.compress(format, 95, it)) }
+            file.outputStream().use { check(bitmap.compress(format, quality, it)) }
         } catch (e: Throwable) {
             file.delete()
             throw e
@@ -88,6 +89,7 @@ fun ResizeDialog(media: Media, onClose: () -> Unit) {
     var width by remember { mutableStateOf("") }
     var height by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
+    var quality by remember { mutableIntStateOf(95) }
     var original by remember { mutableStateOf<IntSize?>(null) }
     var unreadable by remember { mutableStateOf(false) }
     LaunchedEffect(media.uri) {
@@ -110,7 +112,7 @@ fun ResizeDialog(media: Media, onClose: () -> Unit) {
                 runCatching {
                     val source = checkNotNull(decodePhoto(context, media.uri, maxOf(w, h)))
                     saveResized(context, Bitmap.createScaledBitmap(source, w, h, true),
-                        media.mimeType == "image/png" || media.mimeType == "image/webp")
+                        quality == 95 && (media.mimeType == "image/png" || media.mimeType == "image/webp"), quality)
                 }.isSuccess
             }
             Toast.makeText(context, if (ok) "Saved a copy to Pictures/JustAGallery" else "Couldn't save the copy",
@@ -125,7 +127,7 @@ fun ResizeDialog(media: Media, onClose: () -> Unit) {
     GlassSheetDialog({ if (!saving) onClose() }) {
         val size = original
         Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("Resize", style = MaterialTheme.typography.headlineSmall)
+            Text("Compress / Resize", style = MaterialTheme.typography.headlineSmall)
             Text(when {
                 unreadable -> "This photo could not be read"
                 size == null -> "Reading…"
@@ -156,6 +158,7 @@ fun ResizeDialog(media: Media, onClose: () -> Unit) {
                 }, Modifier.weight(1f), label = { Text("Height") }, singleLine = true, keyboardOptions = numbers,
                     enabled = !saving)
             }
+            QualityChips(quality, !saving) { quality = it }
             // Live preview of what will be saved
             Text(when {
                 size == null || w == 0 || h == 0 -> "Output: enter a width or height"
@@ -171,6 +174,73 @@ fun ResizeDialog(media: Media, onClose: () -> Unit) {
                     if (Build.VERSION.SDK_INT < 29) permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                     else save()
                 }, enabled = valid && !saving) { Text(if (saving) "Saving…" else "Save copy", maxLines = 1) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QualityChips(quality: Int, enabled: Boolean, onPick: (Int) -> Unit) {
+    Text("JPEG quality", style = MaterialTheme.typography.labelLarge)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(95 to "Best", 85 to "High", 70 to "Small").forEach { (value, label) ->
+            FilterChip(quality == value, { onPick(value) }, { Text(label) }, enabled = enabled)
+        }
+    }
+}
+
+/** Shrinks several photos at once by longest side and JPEG quality. Originals are never touched. */
+@Composable
+internal fun BatchResizeDialog(items: List<Media>, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var edge by remember { mutableIntStateOf(2048) }
+    var quality by remember { mutableIntStateOf(85) }
+    var done by remember { mutableIntStateOf(-1) }
+    val saving = done >= 0
+
+    fun save() {
+        done = 0
+        scope.launch {
+            var saved = 0
+            for (m in items) {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        var bitmap = checkNotNull(decodeUpright(context, Uri.parse(m.uri), if (edge == 0) 8192 else edge * 2))
+                        val scale = if (edge == 0) 1f else edge.toFloat() / maxOf(bitmap.width, bitmap.height)
+                        if (scale < 1f) bitmap = Bitmap.createScaledBitmap(bitmap,
+                            (bitmap.width * scale).roundToInt().coerceAtLeast(1),
+                            (bitmap.height * scale).roundToInt().coerceAtLeast(1), true)
+                        saveResized(context, bitmap, false, quality)
+                    }.isSuccess
+                }
+                if (ok) saved++
+                done++
+            }
+            Toast.makeText(context, "Saved $saved of ${items.size} copies to Pictures/JustAGallery", Toast.LENGTH_LONG).show()
+            onClose()
+        }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) save() }
+
+    GlassSheetDialog({ if (!saving) onClose() }) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Compress ${items.size} photos", style = MaterialTheme.typography.headlineSmall)
+            Text("Longest side", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0 to "Keep", 3840 to "3840", 2048 to "2048", 1280 to "1280").forEach { (value, label) ->
+                    FilterChip(edge == value, { edge = value }, { Text(label) }, enabled = !saving)
+                }
+            }
+            QualityChips(quality, !saving) { quality = it }
+            Text("Saves JPEG copies without camera or location info. Originals stay as they are.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (saving) LinearProgressIndicator({ done.toFloat() / items.size }, Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                TextButton(onClose, enabled = !saving) { Text("Cancel") }
+                Button({
+                    if (Build.VERSION.SDK_INT < 29) permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) else save()
+                }, enabled = !saving) { Text("Save copies") }
             }
         }
     }

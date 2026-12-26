@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Kinetix Droid — JustAGallery (MIT License)
 package com.justagallery.app.ui
 
 import android.graphics.Bitmap

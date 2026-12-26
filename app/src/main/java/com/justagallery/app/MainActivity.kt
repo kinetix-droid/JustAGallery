@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Kinetix Droid — JustAGallery (MIT License)
 package com.justagallery.app
 
 import androidx.compose.runtime.SideEffect
@@ -34,6 +35,8 @@ class MainActivity : FragmentActivity() {
     /** A photo or video another app asked us to open, and its type if the sender gave one. */
     private var external by mutableStateOf<Uri?>(null)
     private var externalType: String? = null
+    /** True only while the app is showing a single file for another app, with no library behind it. */
+    private var viewOnly by mutableStateOf(false)
 
     private fun readIntent(i: Intent?) {
         val uri = if (i?.action == Intent.ACTION_VIEW) i.data else null
@@ -68,21 +71,27 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // Opening the app from its icon must always land in the library, even after "Open with"
+        if (intent.action == Intent.ACTION_MAIN) { viewOnly = false; external = null }
         readIntent(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Started only to show one file: no library, no permission prompt, and Back returns to the other app
-        val viewOnly = intent?.action == Intent.ACTION_VIEW && intent.data != null
+        // Recents replays the old VIEW intent after the process is gone; that is a normal launch
+        val replayed = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (replayed) intent = Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+        viewOnly = intent?.action == Intent.ACTION_VIEW && intent?.data != null
+        val startedForView = viewOnly
         val repo = (application as GalleryApp).repository
         // The saved list is read from Room in a few milliseconds, so the splash only waits for that, not for a scan
         val started = android.os.SystemClock.uptimeMillis()
         // Android 10 and 11 have no system splash: while the list loads, the window keeps the emblem and
         // "from Kinetix Droid" (splash_window_background), then switches to the theme colour below
-        val legacySplash = Build.VERSION.SDK_INT < 31 && !viewOnly
+        val legacySplash = Build.VERSION.SDK_INT < 31 && !startedForView
         var legacySplashGone = false
         installSplashScreen().setKeepOnScreenCondition {
-            val keep = !viewOnly && !repo.loaded.value && android.os.SystemClock.uptimeMillis() - started < 1000 // never trap the user on the splash
+            val keep = !startedForView && !repo.loaded.value && android.os.SystemClock.uptimeMillis() - started < 1000 // never trap the user on the splash
             if (!keep && legacySplash && !legacySplashGone) {
                 legacySplashGone = true
                 applyWindowBackground()
@@ -116,7 +125,10 @@ class MainActivity : FragmentActivity() {
                 LayerHost {
                     if (!viewOnly) GalleryScreen(repo, model)
                     external?.let { shown ->
-                        key(shown) { ExternalViewer(shown, externalType) { external = null; if (viewOnly) finish() } }
+                        key(shown) { ExternalViewer(shown, externalType) {
+                                external = null
+                                if (viewOnly) finish() else intent = Intent(this@MainActivity, MainActivity::class.java)
+                            } }
                     }
                 }
             }

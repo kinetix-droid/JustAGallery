@@ -38,7 +38,7 @@ private object ThumbDisk {
 
     fun file(context: Context, m: Media, px: Int): File {
         val dir = File(context.cacheDir, "thumbs").apply { mkdirs() }
-        val key = "${m.uri}|${m.size}|${m.dateTaken}|$px|v3".hashCode().toUInt().toString(16) + "_" + m.id
+        val key = "${m.uri}|${m.size}|${m.dateTaken}|${m.width}x${m.height}|$px|v3".hashCode().toUInt().toString(16) + "_" + m.id
         return File(dir, "$key.jpg")
     }
 
@@ -118,7 +118,7 @@ private fun upright(context: Context, media: Media, b: Bitmap): Bitmap {
 }
 
 /** The memory-cache key of a grid thumbnail, so a tile can look its picture up synchronously. */
-fun thumbKey(m: Media, px: Int) = "thumb:${m.uri}:${m.size}:${m.dateTaken}:$px"
+fun thumbKey(m: Media, px: Int) = "thumb:${m.uri}:${m.size}:${m.dateTaken}:${m.width}x${m.height}:$px"
 
 class ThumbKeyer : Keyer<Thumb> {
     override fun key(data: Thumb, options: Options) = thumbKey(data.media, data.px)

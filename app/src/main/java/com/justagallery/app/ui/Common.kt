@@ -279,10 +279,10 @@ fun itemCount(n: Int) = if (n == 1) "1 item" else "$n items"
 fun ThumbImage(media: Media, modifier: Modifier = Modifier, px: Int = gridThumbPx(com.justagallery.app.data.Prefs.columns),
     scale: ContentScale = ContentScale.Crop) {
     val context = LocalContext.current
-    val cached = remember(media.uri, media.size, media.dateTaken, px) {
+    val cached = remember(media.uri, media.size, media.dateTaken, media.width, media.height, px) {
         context.imageLoader.memoryCache?.get(MemoryCache.Key(thumbKey(media, px)))?.bitmap
     }
-    val request = remember(media.uri, media.size, media.dateTaken, px) {
+    val request = remember(media.uri, media.size, media.dateTaken, media.width, media.height, px) {
         thumbRequest(context, media, px)
     }
     val fallback = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -291,7 +291,7 @@ fun ThumbImage(media: Media, modifier: Modifier = Modifier, px: Int = gridThumbP
     }
     // During a fast fling only tiles already in memory are drawn; the rest stay plain until the grid slows down
     val fast = LocalScrollPace.current
-    val decoding = remember(media.uri, media.size, media.dateTaken, px) { booleanArrayOf(false) }
+    val decoding = remember(media.uri, media.size, media.dateTaken, media.width, media.height, px) { booleanArrayOf(false) }
     if (!decoding[0] && (cached != null || !fast.value)) decoding[0] = true
     if (decoding[0]) AsyncImage(request, media.name, modifier, placeholder = placeholder, contentScale = scale)
     else androidx.compose.foundation.Image(placeholder, null, modifier, contentScale = scale)
@@ -353,7 +353,7 @@ fun rememberRemoveOriginals(
 @Composable
 fun appSwitchColors(vault: Boolean = false): SwitchColors {
     val dark = MaterialTheme.colorScheme.background.luminance() <= 0.5f
-    val on = if (vault) Color(0xFFD4AF37) else Sapphire
+    val on = if (vault) Color(0xFF4F8EF7) else Sapphire
     return if (dark) SwitchDefaults.colors(
         checkedThumbColor = Color(0xFFFFFFFF), checkedTrackColor = on, checkedBorderColor = on,
         uncheckedThumbColor = Color(0xFFCBD5E1), uncheckedTrackColor = Color(0xFF273244), uncheckedBorderColor = Color(0xFF64748B))
@@ -447,6 +447,8 @@ internal fun saveJpegToGallery(context: Context, bitmap: android.graphics.Bitmap
             put("_display_name", name)
             put("mime_type", "image/jpeg")
             put("relative_path", "Pictures/JustAGallery")
+            put("width", bitmap.width)
+            put("height", bitmap.height)
             put("is_pending", 1)
         }
         val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
@@ -457,6 +459,8 @@ internal fun saveJpegToGallery(context: Context, bitmap: android.graphics.Bitmap
             resolver.delete(uri, null, null)
             throw e
         }
+        val path = resolver.query(uri, arrayOf("_data"), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        scanAndWait(context, path.orEmpty(), "image/jpeg")
         return uri
     }
     val file = java.io.File(galleryFolder(), name)
@@ -466,7 +470,7 @@ internal fun saveJpegToGallery(context: Context, bitmap: android.graphics.Bitmap
         file.delete()
         throw e
     }
-    scanIntoGallery(context, file, "image/jpeg")
+    scanAndWait(context, file.path, "image/jpeg")
     return Uri.fromFile(file)
 }
 
@@ -526,4 +530,12 @@ internal fun galleryFolder(type: String = android.os.Environment.DIRECTORY_PICTU
 /** Tells the media store about a file just written, so it shows in Photos at once. */
 internal fun scanIntoGallery(context: android.content.Context, file: java.io.File, mime: String) {
     android.media.MediaScannerConnection.scanFile(context, arrayOf(file.path), arrayOf(mime), null)
+}
+
+/** Like [scanIntoGallery], but returns only once the media store has indexed the file. Call off the main thread. */
+internal fun scanAndWait(context: android.content.Context, path: String, mime: String) {
+    if (path.isEmpty()) return
+    val done = java.util.concurrent.CountDownLatch(1)
+    android.media.MediaScannerConnection.scanFile(context, arrayOf(path), arrayOf(mime)) { _, _ -> done.countDown() }
+    done.await(4, java.util.concurrent.TimeUnit.SECONDS)
 }

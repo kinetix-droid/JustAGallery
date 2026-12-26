@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Kinetix Droid — JustAGallery (MIT License)
 package com.justagallery.app.ui.theme
 
 import android.app.Activity
@@ -58,7 +59,7 @@ fun JustAGalleryTheme(
     content: @Composable () -> Unit
 ) {
     val neutral = if (darkTheme) DarkColors else LightColors
-    // Wallpaper colors lend their accents only; canvas and cards stay Obsidian or Daylight
+    // Wallpaper colors lend their accents only; canvas and cards stay dark or light
     val base = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val context = LocalContext.current
         val d = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)

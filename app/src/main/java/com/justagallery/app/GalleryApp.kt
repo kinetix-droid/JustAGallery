@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Kinetix Droid — JustAGallery (MIT License)
 package com.justagallery.app
 
 import android.app.Application
@@ -23,6 +24,7 @@ class GalleryApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        com.justagallery.app.ui.clearVaultShares(this)
         repository = MediaRepository(this)
     }
 

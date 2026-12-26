@@ -2,6 +2,22 @@
 
 All notable changes to JustAGallery. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.2] - 2026-12-26
+
+### Fixed
+- After "Open with JustAGallery", opening the app from its icon now shows the library; Back no longer drops to the home screen.
+- A stray Back at the Photos grid asks "Press Back again to exit".
+- Saved collages are indexed before returning, and the viewer decodes a photo directly when it cannot load it normally.
+
+### Added
+- Dedicated photo picker for Collage (2-9) and GIF (2-10) with an album filter.
+- Rotate 90° in the viewer (JPEG, PNG).
+- Compress / Resize with JPEG quality, for one or many photos; Rename in the viewer menu.
+- Share from the Vault (with a confirmation).
+
+### Changed
+- Vault restyled in Sapphire on true black.
+
 ## [2.1] - 2026-12-21
 
 ### Changed

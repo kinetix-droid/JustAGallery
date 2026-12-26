@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Kinetix Droid — JustAGallery (MIT License)
 @file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @file:Suppress("UnsafeOptInUsageError")
 
@@ -24,6 +25,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.ui.graphics.Brush
 import android.net.Uri
@@ -116,7 +118,7 @@ private fun PadKey(onClick: () -> Unit, content: @Composable () -> Unit) {
     val tick = rememberHapticTick()
     Surface({ tick(); onClick() }, Modifier.size(76.dp).pressScale(source), shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh, interactionSource = source,
-        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.10f))) {
+        border = BorderStroke(1.dp, Brush.verticalGradient(listOf(Color(0x664F8EF7), Color(0x144F8EF7))))) {
         Box(Modifier.fillMaxSize(), Alignment.Center) { content() }
     }
 }
@@ -239,7 +241,7 @@ fun VaultScreen(onClose: () -> Unit) {
     val motion = rememberPageMotion()
     val close = { motion.close(onClose) }
     FullScreen(close, motion = motion) {
-        ObsidianTheme {
+        VaultTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             when {
                 setUp == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
@@ -287,10 +289,17 @@ fun VaultScreen(onClose: () -> Unit) {
                                 }
                             }
                         }) {
-                            if (fingerprint) FilledTonalButton({ askFingerprint() }) {
-                                Icon(Icons.Default.Fingerprint, null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Use face or fingerprint")
+                            if (fingerprint) Surface({ askFingerprint() }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))) {
+                                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Fingerprint, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Column(Modifier.padding(start = 12.dp)) {
+                                        Text("Unlock with biometrics", style = MaterialTheme.typography.titleSmall)
+                                        Text("Face or fingerprint. Your PIN always works.", style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
                             }
                             TextButton({ resetting = true }) { Text("Forgot PIN? Reset Vault", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
@@ -333,6 +342,7 @@ private fun VaultContent(decoy: Boolean, onChangePin: () -> Unit, onLock: () -> 
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var viewing by remember { mutableStateOf<Int?>(null) }
     var askDelete by remember { mutableStateOf<List<VaultItem>?>(null) }
+    var askShare by remember { mutableStateOf<List<VaultItem>?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     var menu by remember { mutableStateOf(false) }
     var backupMode by remember { mutableStateOf<String?>(null) } // "export" or "import"
@@ -343,7 +353,7 @@ private fun VaultContent(decoy: Boolean, onChangePin: () -> Unit, onLock: () -> 
     var pendingIds by remember { mutableStateOf<Set<String>?>(null) }
     var pickMode by remember { mutableStateOf(false) }
     suspend fun load() { items = if (decoy) emptyList() else withContext(Dispatchers.IO) { Vault.items(context) } }
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { clearVaultShares(context) }; load() }
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     fun work(block: suspend () -> Unit) {
         job = scope.launch { try { block() } finally { job = null } }
@@ -438,6 +448,7 @@ private fun VaultContent(decoy: Boolean, onChangePin: () -> Unit, onLock: () -> 
         bottomBar = {
             if (picked.isNotEmpty()) ActionBar(vault = true, actions = listOf(
                 BarAction(Icons.Default.Restore, "Restore") { restore(list.filter { it.id in picked }) },
+                BarAction(Icons.Default.Share, "Share") { askShare = list.filter { it.id in picked } },
                 BarAction(Icons.Default.Archive, "Export selected") { exportIds = picked; backupMode = "export" },
                 BarAction(Icons.Default.Delete, "Delete") { askDelete = list.filter { it.id in picked } }
             ))
@@ -499,7 +510,7 @@ private fun VaultContent(decoy: Boolean, onChangePin: () -> Unit, onLock: () -> 
     if (settings) VaultSettingsDialog(sec, decoy, { settings = false }, { secVersion++ }, { settings = false; decoySetup = true })
     if (decoySetup && realPinLength > 0) DecoySetup(realPinLength, { decoySetup = false; secVersion++; Pill.show("Decoy PIN set") }, { decoySetup = false })
     viewing?.let { start ->
-        if (start in list.indices) VaultPager(list, start, { viewing = null }, { restore(listOf(it)) }, { askDelete = listOf(it) })
+        if (start in list.indices) VaultPager(list, start, { viewing = null }, { restore(listOf(it)) }, { askShare = listOf(it) }, { askDelete = listOf(it) })
     }
     backupMode?.let { mode ->
         var password by remember { mutableStateOf("") }
@@ -551,6 +562,18 @@ private fun VaultContent(decoy: Boolean, onChangePin: () -> Unit, onLock: () -> 
             },
             dismissButton = { TextButton({ backupMode = null; exportIds = null }) { Text("Cancel", maxLines = 1, overflow = TextOverflow.Ellipsis) } })
     }
+    askShare?.let { target ->
+        GlassDialog({ askShare = null }, title = { Text("Share outside the Vault?") },
+            text = { Text("The app you pick receives a decrypted copy of ${itemCount(target.size)}. The temporary copy here is deleted the next time the Vault or app opens.") },
+            confirmButton = { TextButton({
+                askShare = null
+                work {
+                    runCatching { shareFromVault(context, target) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else say("Couldn't share these items") }
+                }
+            }) { Text("Share") } },
+            dismissButton = { TextButton({ askShare = null }) { Text("Cancel") } })
+    }
     // The question is cleared the moment you answer, so it can never appear twice
     askDelete?.let { target ->
         GlassDialog({ askDelete = null }, title = { Text("Delete permanently?") },
@@ -565,7 +588,8 @@ private fun VaultContent(decoy: Boolean, onChangePin: () -> Unit, onLock: () -> 
 
 @Composable
 private fun VaultPager(
-    items: List<VaultItem>, start: Int, onClose: () -> Unit, onRestore: (VaultItem) -> Unit, onDelete: (VaultItem) -> Unit
+    items: List<VaultItem>, start: Int, onClose: () -> Unit, onRestore: (VaultItem) -> Unit,
+    onShare: (VaultItem) -> Unit, onDelete: (VaultItem) -> Unit
 ) {
     val context = LocalContext.current
     val pager = rememberPagerState(start) { items.size }
@@ -574,7 +598,7 @@ private fun VaultPager(
     val motion = rememberPageMotion()
     val close = { motion.close(onClose) }
     FullScreen(close, motion = motion) {
-        ObsidianTheme {
+        VaultTheme {
         Scaffold(
             containerColor = Color.Black,
             topBar = {
@@ -584,6 +608,7 @@ private fun VaultPager(
             bottomBar = {
                 ActionBar(vault = true, actions = listOf(
                     BarAction(Icons.Default.Restore, "Restore") { onRestore(current) },
+                    BarAction(Icons.Default.Share, "Share") { onShare(current) },
                     BarAction(Icons.Default.Delete, "Delete") { onDelete(current) },
                     BarAction(Icons.Default.Info, "Info") { info = true }
                 ))
@@ -670,34 +695,34 @@ fun rememberVaultMover(onDone: () -> Unit): (List<Media>) -> Unit {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Obsidian & Champagne Gold
+// Sapphire on true OLED black
 // ---------------------------------------------------------------------------------------------------------------
 
-private val Obsidian = Color(0xFF0B0A08)
-private val Champagne = Color(0xFFD4AF37)
-private val Copper = Color(0xFFB07A2C)
+private val VaultBlack = Color(0xFF000000)
+private val VaultBlue = Color(0xFF4F8EF7)
+private val VaultSky = Color(0xFF7FB0FF)
 
-private val ObsidianScheme = darkColorScheme(
-    primary = Champagne, onPrimary = Color(0xFF241A05),
-    primaryContainer = Color(0xFF3A2E14), onPrimaryContainer = Color(0xFFF5E3BC),
-    secondary = Color(0xFFD9C48F), onSecondary = Color(0xFF231C08),
-    secondaryContainer = Color(0xFF332B14), onSecondaryContainer = Color(0xFFEFE0B5),
-    tertiary = Color(0xFFC79A55), onTertiary = Color(0xFF241A05),
-    background = Obsidian, onBackground = Color(0xFFEDE6D6),
-    surface = Obsidian, onSurface = Color(0xFFEDE6D6),
-    surfaceVariant = Color(0xFF2A261D), onSurfaceVariant = Color(0xFFCBBF9F),
-    outline = Color(0xFF8F8467), outlineVariant = Color(0xFF3A3427),
-    surfaceContainerLowest = Color(0xFF070605), surfaceContainerLow = Color(0xFF11100C),
-    surfaceContainer = Color(0xFF171510), surfaceContainerHigh = Color(0xFF1F1C15),
-    surfaceContainerHighest = Color(0xFF29251C),
+private val VaultScheme = darkColorScheme(
+    primary = VaultBlue, onPrimary = Color.White,
+    primaryContainer = Color(0xFF12305F), onPrimaryContainer = Color(0xFFDCE8FF),
+    secondary = VaultSky, onSecondary = Color(0xFF04152F),
+    secondaryContainer = Color(0xFF132444), onSecondaryContainer = Color(0xFFDCE8FF),
+    tertiary = Color(0xFF2F6FE4), onTertiary = Color.White,
+    background = VaultBlack, onBackground = Color(0xFFF1F5FD),
+    surface = VaultBlack, onSurface = Color(0xFFF1F5FD),
+    surfaceVariant = Color(0xFF1A2233), onSurfaceVariant = Color(0xFFAFBBD1),
+    outline = Color(0xFF6C7891), outlineVariant = Color(0xFF263047),
+    surfaceContainerLowest = VaultBlack, surfaceContainerLow = Color(0xFF070A10),
+    surfaceContainer = Color(0xFF0C111B), surfaceContainerHigh = Color(0xFF121927),
+    surfaceContainerHighest = Color(0xFF1A2334),
     error = Color(0xFFFF8A80), onError = Color(0xFF3B0A06)
 )
 
 /** The Vault always wears this look, in light and dark mode. */
 @Composable
-private fun ObsidianTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = ObsidianScheme, typography = MaterialTheme.typography) {
-        Surface(Modifier.fillMaxSize(), color = Obsidian, contentColor = MaterialTheme.colorScheme.onBackground) {
+private fun VaultTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = VaultScheme, typography = MaterialTheme.typography) {
+        Surface(Modifier.fillMaxSize(), color = VaultBlack, contentColor = MaterialTheme.colorScheme.onBackground) {
             LightSystemIcons()
             content()
         }
@@ -732,7 +757,7 @@ private fun VaultGauge(list: List<VaultItem>, sec: Vault.Security, onSettings: (
     val missing = (list.size - sec.backupCount).coerceAtLeast(0)
     val current = backedUp && missing == 0
     Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, Champagne.copy(alpha = 0.35f))) {
+        border = BorderStroke(1.dp, Brush.linearGradient(listOf(VaultSky.copy(alpha = 0.7f), VaultBlue.copy(alpha = 0.12f))))) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(128.dp), Alignment.Center) {
                 Canvas(Modifier.fillMaxSize()) {
@@ -741,21 +766,21 @@ private fun VaultGauge(list: List<VaultItem>, sec: Vault.Security, onSettings: (
                     val corner = Offset(stroke / 2, stroke / 2)
                     drawArc(track, 0f, 360f, false, corner, box, style = Stroke(stroke))
                     val gap = if (photoSweep > 1f && videoSweep > 1f) 6f else 0f
-                    if (photoSweep > 1f) drawArc(Champagne, -90f, (photoSweep - gap).coerceAtLeast(1f), false, corner, box,
+                    if (photoSweep > 1f) drawArc(VaultBlue, -90f, (photoSweep - gap).coerceAtLeast(1f), false, corner, box,
                         style = Stroke(stroke, cap = StrokeCap.Round))
-                    if (videoSweep > 1f) drawArc(Copper, -90f + photoSweep, (videoSweep - gap).coerceAtLeast(1f), false, corner, box,
+                    if (videoSweep > 1f) drawArc(VaultSky, -90f + photoSweep, (videoSweep - gap).coerceAtLeast(1f), false, corner, box,
                         style = Stroke(stroke, cap = StrokeCap.Round))
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(Formatter.formatShortFileSize(context, photoBytes + videoBytes), style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold, color = Champagne)
+                        fontWeight = FontWeight.SemiBold, color = VaultBlue)
                     Text("Encrypted", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                LegendLine(Champagne, "Photos", "${photos.size} • ${Formatter.formatShortFileSize(context, photoBytes)}")
-                LegendLine(Copper, "Videos", "${videos.size} • ${Formatter.formatShortFileSize(context, videoBytes)}")
-                LegendLine(if (current) Champagne else Color(0xFFFF9E57), ".jgv backup", when {
+                LegendLine(VaultBlue, "Photos", "${photos.size} • ${Formatter.formatShortFileSize(context, photoBytes)}")
+                LegendLine(VaultSky, "Videos", "${videos.size} • ${Formatter.formatShortFileSize(context, videoBytes)}")
+                LegendLine(if (current) VaultBlue else Color(0xFFFF9E57), ".jgv backup", when {
                     decoy || !backedUp -> "Not backed up yet"
                     current -> "Up to date, " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(sec.backupAt))
                     else -> "$missing new item${if (missing == 1) "" else "s"} since " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(sec.backupAt))
@@ -792,7 +817,7 @@ private fun VaultSettingsDialog(sec: Vault.Security, decoy: Boolean, onClose: ()
         // 10 dp between rows; every section header adds 4 dp on top of that, so the gap before it is 14 dp
         Column(Modifier.padding(16.dp).heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.8f).dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Vault settings", style = MaterialTheme.typography.titleLarge, color = Champagne)
+            Text("Vault settings", style = MaterialTheme.typography.titleLarge, color = VaultBlue)
             Text("Unlock", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             VaultToggle("Face & Fingerprint unlock",
                 if (enrolled) "Uses the face or fingerprint set up in your phone's lock screen settings. The PIN always works too."
@@ -849,7 +874,7 @@ private fun DecoySetup(length: Int, onDone: () -> Unit, onCancel: () -> Unit) {
     val motion = rememberPageMotion()
     val cancel = { motion.close(onCancel) }
     FullScreen(cancel, motion = motion) {
-        ObsidianTheme {
+        VaultTheme {
             Column(Modifier.systemBarsPadding().fillMaxSize().padding(bottom = 32.dp), Arrangement.Bottom, Alignment.CenterHorizontally) {
                 PinPad("Choose a decoy PIN ($length digits)", error, length, { pin ->
                     scope.launch {
@@ -860,4 +885,30 @@ private fun DecoySetup(length: Int, onDone: () -> Unit, onCancel: () -> Unit) {
             }
         }
     }
+}
+
+private fun shareDir(context: android.content.Context) = File(context.cacheDir, "vault_share")
+
+internal fun clearVaultShares(context: android.content.Context) { shareDir(context).deleteRecursively() }
+
+private suspend fun shareFromVault(context: android.content.Context, items: List<VaultItem>) {
+    val uris = withContext(Dispatchers.IO) {
+        clearVaultShares(context)
+        items.map { item ->
+            val folder = File(shareDir(context), item.id).apply { mkdirs() }
+            val copy = Vault.openTemp(context, item).copyTo(File(folder, item.name.replace('/', '_')), overwrite = true)
+            androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", copy)
+        }
+    }
+    val type = items.map { it.mime }.distinct().singleOrNull() ?: "*/*"
+    val intent = if (uris.size == 1) android.content.Intent(android.content.Intent.ACTION_SEND)
+        .putExtra(android.content.Intent.EXTRA_STREAM, uris[0])
+    else android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE)
+        .putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(uris))
+    intent.type = type
+    intent.clipData = android.content.ClipData.newRawUri("", uris[0]).apply {
+        uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) }
+    }
+    intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(android.content.Intent.createChooser(intent, "Share"))
 }

@@ -195,7 +195,7 @@ internal fun UtilitiesList(
     }
 }
 
-/** What "Collage & Tools" offers. Both start by choosing photos, so they take you to Photos in selection mode. */
+/** What "Collage & Tools" offers. Both open the dedicated photo picker. */
 @Composable
 internal fun ToolsDialog(onClose: () -> Unit, onPick: (String) -> Unit) {
     GlassDialog(onClose, confirmButton = { TextButton(onClose) { Text("Close", maxLines = 1, overflow = TextOverflow.Ellipsis) } },
@@ -203,7 +203,7 @@ internal fun ToolsDialog(onClose: () -> Unit, onPick: (String) -> Unit) {
         text = {
             Column {
                 UtilityRow("Create collage", "Join 2 to 9 photos in a layout", Icons.Default.Dashboard, ShortcutTints.Tools) { onPick("collage") }
-                UtilityRow("Create GIF", "Turn 2 to 15 photos into an animation", Icons.Default.Gif, ShortcutTints.Cleanup) { onPick("gif") }
+                UtilityRow("Create GIF", "Turn 2 to 10 photos into an animation", Icons.Default.Gif, ShortcutTints.Cleanup) { onPick("gif") }
             }
         })
 }
