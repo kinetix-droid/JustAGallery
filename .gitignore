@@ -1,18 +1,10 @@
-.gradle/
+﻿.gradle/
+.kotlin/
 build/
 .idea/
-*.iml
-local.properties
-# Never publish your signing key
-keystore.properties
+*.iml.properties
+# Signing keys.properties
 *.jks
 *.keystore
 *.apk
 *.aab
-
-# AI agent and workspace temporary files
-.claude/
-.gemini/
-.artifacts/
-scratch/
-
